@@ -8,7 +8,7 @@ All notable changes to `iec61850d` are documented here. The format follows [Keep
 
 - `iec61850d`, a daemon serving the IEC 61850-7-2 ACSI services as JSON-RPC 2.0 over a framed Unix socket. It covers association, model browsing, data, data sets, reporting, control, setting groups and files, over TCP or TLS, with optional ACSE password authentication.
 - Protocol 1.0.0: the specification, plus an OpenRPC document with JSON Schema, in `protocol/`.
-- Builds for Linux and for Android `arm64-v8a`, `armeabi-v7a` and `x86_64` (API 29 and later).
+- Builds for Linux and for Android `arm64-v8a`, `armeabi-v7a` and `x86_64` (API 29 and later), against [thirdparty 0.1.0](https://github.com/Summitronics/thirdparty/releases/tag/v0.1.0): libIEC61850 1.6.3, Mbed TLS 3.6.8 and cJSON 1.7.19.
 - An IED simulator (`tools/ied-sim`), integration tests, and CI on the homelab runner.
 - Build versions derived from git (`0.0.1-dev.N+g<sha>` between releases), and a release workflow.
 
