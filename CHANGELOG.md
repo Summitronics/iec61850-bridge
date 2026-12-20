@@ -4,6 +4,8 @@ All notable changes to `iec61850d` are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-20
+
 ### Added
 
 - `iec61850d`, a daemon serving the IEC 61850-7-2 ACSI services as JSON-RPC 2.0 over a framed Unix socket. It covers association, model browsing, data, data sets, reporting, control, setting groups and files, over TCP or TLS, with optional ACSE password authentication.
@@ -12,4 +14,5 @@ All notable changes to `iec61850d` are documented here. The format follows [Keep
 - An IED simulator (`tools/ied-sim`), integration tests, and CI on the homelab runner.
 - Build versions derived from git (`0.0.1-dev.N+g<sha>` between releases), and a release workflow.
 
-[Unreleased]: https://github.com/Summitronics/iec61850-bridge/commits/main
+[Unreleased]: https://github.com/Summitronics/iec61850-bridge/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Summitronics/iec61850-bridge/releases/tag/v0.1.0
