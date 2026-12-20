@@ -1,0 +1,138 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: [self-hosted, homelab, android]
+    timeout-minutes: 60
+    env:
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      SIM_NAME: ied-sim-${{ github.run_id }}-${{ github.run_attempt }}
+      EMULATOR_SERIAL: emulator-5580
+      IEC61850D_TEST_PKI: ${{ github.workspace }}/build/test-pki
+    steps:
+      - uses: actions/checkout@v4
+
+      # thirdparty is private; a read-only deploy key on that repo fetches it. Its own
+      # submodules are public upstream repos.
+      - name: Submodules
+        env:
+          THIRDPARTY_DEPLOY_KEY: ${{ secrets.THIRDPARTY_DEPLOY_KEY }}
+        run: |
+          key="$RUNNER_TEMP/thirdparty_key"
+          (umask 077 && printf '%s\n' "$THIRDPARTY_DEPLOY_KEY" > "$key")
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" \
+            > "$RUNNER_TEMP/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
+          git -c url."git@github.com:Summitronics/".insteadOf=https://github.com/Summitronics/ \
+            submodule update --init --recursive --recommend-shallow
+          rm -f "$key"
+          git submodule status --recursive
+
+      - name: Protocol document
+        run: python3 -m unittest discover -s tests -p 'test_protocol_doc.py' -v
+
+      - name: Host build
+        run: |
+          cmake --preset host
+          cmake --build build/host
+
+      - name: Host build with ASan/UBSan
+        run: |
+          cmake --preset host-debug
+          cmake --build build/host-debug
+
+      - name: Android builds
+        run: |
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            cmake --preset "android-$abi"
+            cmake --build "build/android-$abi"
+            file "build/android-$abi/libiec61850d.so"
+          done
+
+      - name: Start IED simulator
+        run: |
+          tag="$(git rev-parse HEAD:third_party | cut -c1-12)-$(git ls-files -s tools/ied-sim .dockerignore | sha256sum | cut -c1-12)"
+          image="iec61850-ied-sim:$tag"
+          docker image inspect "$image" > /dev/null 2>&1 \
+            || docker build --label iec61850-ied-sim -f tools/ied-sim/Dockerfile -t "$image" .
+          tools/ied-sim/gen-test-pki.sh "$IEC61850D_TEST_PKI"
+          docker run -d --name "$SIM_NAME" --label gh-runner-job \
+            -p 127.0.0.1:10102-10106:10102-10106 -p 127.0.0.1:3782:3782 \
+            -v "$IEC61850D_TEST_PKI:/opt/ied-sim/tls:ro" "$image"
+          for i in $(seq 1 30); do
+            docker logs "$SIM_NAME" 2>&1 | grep -q 'started tls_server_example' && break
+            sleep 1
+          done
+          sleep 1
+          docker logs "$SIM_NAME"
+
+      - name: Integration tests (host)
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Integration tests (host, ASan/UBSan)
+        env:
+          IEC61850D_BIN: ${{ github.workspace }}/build/host-debug/iec61850d
+          ASAN_OPTIONS: detect_leaks=1:log_path=${{ runner.temp }}/sanitizer/asan
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1:log_path=${{ runner.temp }}/sanitizer/ubsan
+        run: |
+          mkdir -p "$RUNNER_TEMP/sanitizer"
+          status=0
+          python3 -m unittest discover -s tests -v || status=$?
+          if ls "$RUNNER_TEMP"/sanitizer/* > /dev/null 2>&1; then
+            cat "$RUNNER_TEMP"/sanitizer/*
+            status=1
+          fi
+          exit $status
+
+      - name: Integration tests (Android x86_64 emulator)
+        run: |
+          emulator -avd pixel_tablet_api36 -port "${EMULATOR_SERIAL#emulator-}" -read-only -no-window -no-audio \
+            -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          adb -s "$EMULATOR_SERIAL" wait-for-device
+          for i in $(seq 1 60); do
+            [ "$(adb -s "$EMULATOR_SERIAL" shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break
+            sleep 5
+          done
+          adb -s "$EMULATOR_SERIAL" push build/android-x86_64/libiec61850d.so /data/local/tmp/iec61850d
+          adb -s "$EMULATOR_SERIAL" shell chmod 755 /data/local/tmp/iec61850d
+          IEC61850D_ADB_SERIAL="$EMULATOR_SERIAL" IEC61850D_BIN=/data/local/tmp/iec61850d \
+            python3 -m unittest discover -s tests -v
+
+      - name: Diagnostics
+        if: failure()
+        run: |
+          docker logs "$SIM_NAME" || true
+          docker exec "$SIM_NAME" sh -c 'tail -n 50 /opt/ied-sim/*.log' || true
+          tail -n 50 "$RUNNER_TEMP/emulator.log" || true
+          adb -s "$EMULATOR_SERIAL" logcat -d -s iec61850d || true
+
+      - name: Stop emulator and simulator
+        if: always()
+        run: |
+          adb -s "$EMULATOR_SERIAL" emu kill || true
+          docker rm -f "$SIM_NAME" || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iec61850d-${{ github.sha }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            build/host/iec61850d
+            build/android-arm64-v8a/libiec61850d.so
+            build/android-armeabi-v7a/libiec61850d.so
+            build/android-x86_64/libiec61850d.so

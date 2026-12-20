@@ -1,0 +1,46 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "host",
+      "inherits": "base",
+      "displayName": "Linux host"
+    },
+    {
+      "name": "host-debug",
+      "inherits": "base",
+      "displayName": "Linux host, debug with sanitizers",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer"
+      }
+    },
+    {
+      "name": "android",
+      "hidden": true,
+      "inherits": "base",
+      "toolchainFile": "$env{ANDROID_NDK_HOME}/build/cmake/android.toolchain.cmake",
+      "cacheVariables": {
+        "ANDROID_PLATFORM": "android-29",
+        "IEC61850D_ANDROID_LIBNAME": "ON"
+      }
+    },
+    { "name": "android-arm64-v8a", "inherits": "android", "cacheVariables": { "ANDROID_ABI": "arm64-v8a" } },
+    { "name": "android-armeabi-v7a", "inherits": "android", "cacheVariables": { "ANDROID_ABI": "armeabi-v7a" } },
+    { "name": "android-x86_64", "inherits": "android", "cacheVariables": { "ANDROID_ABI": "x86_64" } }
+  ],
+  "buildPresets": [
+    { "name": "host", "configurePreset": "host" },
+    { "name": "host-debug", "configurePreset": "host-debug" },
+    { "name": "android-arm64-v8a", "configurePreset": "android-arm64-v8a" },
+    { "name": "android-armeabi-v7a", "configurePreset": "android-armeabi-v7a" },
+    { "name": "android-x86_64", "configurePreset": "android-x86_64" }
+  ]
+}

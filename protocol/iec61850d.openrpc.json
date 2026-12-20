@@ -1,0 +1,655 @@
+{
+  "openrpc": "1.3.2",
+  "info": {
+    "title": "iec61850d",
+    "version": "1.0",
+    "description": "IEC 61850 ACSI client services as JSON-RPC 2.0 over a framed Unix socket. Transport, handshake and error model: protocol/README.md. Daemon-to-client notifications are listed under x-notifications.",
+    "license": { "name": "GPL-3.0-or-later" }
+  },
+  "methods": [
+    {
+      "name": "protocol.hello",
+      "summary": "Authenticate with the one-time token and agree on the protocol major version. Must be the first request.",
+      "params": [
+        { "name": "token", "required": true, "schema": { "type": "string" } },
+        { "name": "protocolVersion", "required": true, "schema": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+$" } },
+        { "name": "client", "schema": { "type": "string" }, "description": "Free-form client name for the daemon log." }
+      ],
+      "result": {
+        "name": "hello",
+        "schema": {
+          "type": "object",
+          "required": ["protocolVersion", "daemon", "version", "libraries", "features"],
+          "properties": {
+            "protocolVersion": { "type": "string" },
+            "daemon": { "const": "iec61850d" },
+            "version": { "type": "string" },
+            "libraries": { "type": "object", "additionalProperties": { "type": "string" } },
+            "features": { "type": "array", "items": { "enum": ["model", "data", "dataSets", "reporting", "control", "settingGroups", "files", "tls", "goose"] } }
+          }
+        }
+      },
+      "errors": [{ "$ref": "#/components/errors/Unauthorized" }, { "$ref": "#/components/errors/VersionMismatch" }]
+    },
+    {
+      "name": "daemon.shutdown",
+      "summary": "Release every association of every client and exit.",
+      "params": [],
+      "result": { "$ref": "#/components/contentDescriptors/Empty" }
+    },
+    {
+      "name": "listAssociations",
+      "summary": "Associations owned by this client connection.",
+      "params": [],
+      "result": {
+        "name": "associations",
+        "schema": {
+          "type": "object",
+          "properties": { "associations": { "type": "array", "items": { "$ref": "#/components/schemas/AssociationInfo" } } }
+        }
+      }
+    },
+    {
+      "name": "associate",
+      "summary": "Open an MMS association (ACSI Associate). The association belongs to the calling client connection.",
+      "params": [
+        { "name": "host", "required": true, "schema": { "type": "string" } },
+        { "name": "port", "schema": { "type": "integer", "minimum": 1, "maximum": 65535 }, "description": "Default 102, or 3782 with tls." },
+        { "name": "connectTimeout", "schema": { "type": "integer", "minimum": 1 }, "description": "Milliseconds, default 10000." },
+        { "name": "requestTimeout", "schema": { "type": "integer", "minimum": 1 }, "description": "Milliseconds per MMS request, default 5000." },
+        { "name": "password", "schema": { "type": "string" }, "description": "ACSE password authentication." },
+        { "name": "tls", "schema": { "$ref": "#/components/schemas/TlsOptions" } },
+        { "name": "isoParameters", "schema": { "$ref": "#/components/schemas/IsoParameters" } }
+      ],
+      "result": {
+        "name": "association",
+        "schema": {
+          "allOf": [
+            { "$ref": "#/components/schemas/AssociationInfo" },
+            {
+              "properties": {
+                "identity": {
+                  "type": "object",
+                  "description": "MMS Identify response, when the server supports it.",
+                  "properties": { "vendor": { "type": "string" }, "model": { "type": "string" }, "revision": { "type": "string" } }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "errors": [{ "$ref": "#/components/errors/LimitExceeded" }]
+    },
+    {
+      "name": "release",
+      "summary": "Orderly release (ACSI Release). The association id becomes invalid.",
+      "params": [{ "$ref": "#/components/contentDescriptors/Association" }],
+      "result": { "$ref": "#/components/contentDescriptors/Empty" }
+    },
+    {
+      "name": "abort",
+      "summary": "Abort the association (ACSI Abort). The association id becomes invalid.",
+      "params": [{ "$ref": "#/components/contentDescriptors/Association" }],
+      "result": { "$ref": "#/components/contentDescriptors/Empty" }
+    },
+    {
+      "name": "getServerDirectory",
+      "summary": "Logical devices of the server.",
+      "params": [{ "$ref": "#/components/contentDescriptors/Association" }],
+      "result": { "name": "directory", "schema": { "type": "object", "properties": { "logicalDevices": { "$ref": "#/components/schemas/Names" } } } }
+    },
+    {
+      "name": "getLogicalDeviceDirectory",
+      "summary": "Logical nodes of a logical device.",
+      "params": [
+        { "$ref": "#/components/contentDescriptors/Association" },
+        { "name": "logicalDevice", "required": true, "schema": { "type": "string" } }
+      ],
+      "result": { "name": "directory", "schema": { "type": "object", "properties": { "logicalNodes": { "$ref": "#/components/schemas/Names" } } } }
+    },
+    {
+      "name": "getLogicalNodeDirectory",
+      "summary": "Names of the instances of one ACSI class inside a logical node.",
+      "params": [
+        { "$ref": "#/components/contentDescriptors/Association" },
+        { "name": "reference", "required": true, "schema": { "type": "string", "pattern": "^[^/]+/[^/.]+$" }, "description": "LD/LN" },
+        { "name": "acsiClass", "schema": { "enum": ["dataObject", "dataSet", "brcb", "urcb", "lcb", "log", "sgcb", "gocb", "gscb", "msvcb", "usvcb"], "default": "dataObject" } }
+      ],
+      "result": { "name": "directory", "schema": { "type": "object", "properties": { "names": { "$ref": "#/components/schemas/Names" } } } }
+    },
+    {
+      "name": "getDataDirectory",
+      "summary": "Children of a data object or structured data attribute.",
+      "params": [
+        { "$ref": "#/components/contentDescriptors/Association" },
+        { "name": "reference", "required": true, "schema": { "$ref": "#/components/schemas/ObjectReference" } },
+        { "name": "fc", "schema": { "$ref": "#/components/schemas/FC" }, "description": "Only children with this functional constraint." }
+      ],
+      "result": {
+        "name": "directory",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "entries": {
+              "type": "array",
+              "items": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" }, "fc": { "$ref": "#/components/schemas/FC" } } }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "getDataDefinition",
+      "summary": "Type of a data object or attribute under one functional constraint.",
+      "params": [
+        { "$ref": "#/components/contentDescriptors/Association" },
+        { "name": "reference", "required": true, "schema": { "$ref": "#/components/schemas/ObjectReference" } },
+        { "name": "fc", "required": true, "schema": { "$ref": "#/components/schemas/FC" } }
+      ],
+      "result": { "name": "definition", "schema": { "type": "object", "properties": { "definition": { "$ref": "#/components/schemas/TypeSpec" } } } }
+    },
+    {
+      "name": "getDataValues",
+      "summary": "Read data objects or attributes. Each item succeeds or fails on its own.",
+      "params": [
+        { "$ref": "#/components/contentDescriptors/Association" },
+        { "name": "items", "required": true, "schema": { "type": "array", "minItems": 1, "items": { "$ref": "#/components/schemas/ReferenceWithFc" } } }
+      ],
+      "result": { "$ref": "#/components/contentDescriptors/ItemResults" }
+    },
+    {
+      "name": "setDataValues",
+      "summary": "Write data attributes. Each item succeeds or fails on its own; a successful item result is {}.",
+      "params": [
+        { "$ref": "#/components/contentDescriptors/Association" },
+        { "name": "items", "required": true, "schema": { "type": "array", "minItems": 1, "items": { "$ref": "#/components/schemas/WriteItem" } } }
+      ],
+      "result": { "$ref": "#/components/contentDescriptors/ItemResults" }
+    },
+    {
+      "name": "getDataSetDirectory",
+      "summary": "Members of a data set.",
+      "params": [{ "$ref": "#/components/contentDescriptors/Association" }, { "$ref": "#/components/contentDescriptors/DataSet" }],
+      "result": {
+        "name": "directory",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "members": { "type": "array", "items": { "$ref": "#/components/schemas/ReferenceWithFc" } },
+            "deletable": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    {
+      "name": "getDataSetValues",
+      "summary": "Values of all data set members, in member order.",
+      "params": [{ "$ref": "#/components/contentDescriptors/Association" }, { "$ref": "#/components/contentDescriptors/DataSet" }],
+      "result": { "name": "values", "schema": { "type": "object", "properties": { "values": { "type": "array", "items": { "$ref": "#/components/schemas/Value" } } } } }
+    },
+    {
+      "name": "createDataSet",
+      "summary": "Create a persistent (LD/LN.Name) or association-specific (@Name) data set.",
+      "params": [
+        { "$ref": "#/components/contentDescriptors/Association" },
+        { "$ref": "#/components/contentDescriptors/DataSet" },
+        { "name": "members", "required": true, "schema": { "type": "array", "minItems": 1, "items": { "$ref": "#/components/schemas/ReferenceWithFc" } } }
+      ],
+      "result": { "$ref": "#/components/contentDescriptors/Empty" }
+    },
+    {
+      "name": "deleteDataSet",
+      "params": [{ "$ref": "#/components/contentDescriptors/Association" }, { "$ref": "#/components/contentDescriptors/DataSet" }],
+      "result": { "$ref": "#/components/contentDescriptors/Empty" }
+    },
+    {
+      "name": "getBRCBValues",
+      "params": [{ "$ref": "#/components/contentDescriptors/Association" }, { "$ref": "#/components/contentDescriptors/Rcb" }],
+      "result": { "$ref": "#/components/contentDescriptors/RcbResult" }
+    },
+    {
+      "name": "setBRCBValues",
+      "summary": "Write the given RCB attributes, then read the RCB back. Enabling installs the report handler first, so no report is lost.",
+      "params": [
+        { "$ref": "#/components/contentDescriptors/Association" },
+        { "$ref": "#/components/contentDescriptors/Rcb" },
+        { "name": "values", "required": true, "schema": { "$ref": "#/components/schemas/RcbWrite" } }
+      ],
+      "result": { "$ref": "#/components/contentDescriptors/RcbResult" }
+    },
+    {
+      "name": "getURCBValues",
+      "params": [{ "$ref": "#/components/contentDescriptors/Association" }, { "$ref": "#/components/contentDescriptors/Rcb" }],
+      "result": { "$ref": "#/components/contentDescriptors/RcbResult" }
+    },
+    {
+      "name": "setURCBValues",
+      "summary": "As setBRCBValues, for unbuffered RCBs.",
+      "params": [
+        { "$ref": "#/components/contentDescriptors/Association" },
+        { "$ref": "#/components/contentDescriptors/Rcb" },
+        { "name": "values", "required": true, "schema": { "$ref": "#/components/schemas/RcbWrite" } }
+      ],
+      "result": { "$ref": "#/components/contentDescriptors/RcbResult" }
+    },
+    {
+      "name": "select",
+      "summary": "Select (sbo-with-normal-security).",
+      "params": [{ "$ref": "#/components/contentDescriptors/Association" }, { "$ref": "#/components/contentDescriptors/ControlObject" }, { "$ref": "#/components/contentDescriptors/Originator" }, { "$ref": "#/components/contentDescriptors/InterlockCheck" }, { "$ref": "#/components/contentDescriptors/SynchroCheck" }, { "$ref": "#/components/contentDescriptors/Test" }],
+      "result": { "$ref": "#/components/contentDescriptors/ControlResult" }
+    },
+    {
+      "name": "selectWithValue",
+      "summary": "SelectWithValue (sbo-with-enhanced-security).",
+      "params": [{ "$ref": "#/components/contentDescriptors/Association" }, { "$ref": "#/components/contentDescriptors/ControlObject" }, { "$ref": "#/components/contentDescriptors/CtlVal" }, { "$ref": "#/components/contentDescriptors/Originator" }, { "$ref": "#/components/contentDescriptors/InterlockCheck" }, { "$ref": "#/components/contentDescriptors/SynchroCheck" }, { "$ref": "#/components/contentDescriptors/Test" }],
+      "result": { "$ref": "#/components/contentDescriptors/ControlResult" }
+    },
+    {
+      "name": "operate",
+      "summary": "Operate. With enhanced security the outcome arrives later as a commandTermination notification.",
+      "params": [{ "$ref": "#/components/contentDescriptors/Association" }, { "$ref": "#/components/contentDescriptors/ControlObject" }, { "$ref": "#/components/contentDescriptors/CtlVal" }, { "$ref": "#/components/contentDescriptors/Originator" }, { "$ref": "#/components/contentDescriptors/InterlockCheck" }, { "$ref": "#/components/contentDescriptors/SynchroCheck" }, { "$ref": "#/components/contentDescriptors/Test" }],
+      "result": { "$ref": "#/components/contentDescriptors/ControlResult" }
+    },
+    {
+      "name": "timeActivatedOperate",
+      "params": [{ "$ref": "#/components/contentDescriptors/Association" }, { "$ref": "#/components/contentDescriptors/ControlObject" }, { "$ref": "#/components/contentDescriptors/CtlVal" }, { "name": "operTime", "required": true, "schema": { "$ref": "#/components/schemas/Time" } }, { "$ref": "#/components/contentDescriptors/Originator" }, { "$ref": "#/components/contentDescriptors/InterlockCheck" }, { "$ref": "#/components/contentDescriptors/SynchroCheck" }, { "$ref": "#/components/contentDescriptors/Test" }],
+      "result": { "$ref": "#/components/contentDescriptors/ControlResult" }
+    },
+    {
+      "name": "cancel",
+      "params": [{ "$ref": "#/components/contentDescriptors/Association" }, { "$ref": "#/components/contentDescriptors/ControlObject" }, { "$ref": "#/components/contentDescriptors/Originator" }, { "$ref": "#/components/contentDescriptors/Test" }],
+      "result": { "$ref": "#/components/contentDescriptors/ControlResult" }
+    },
+    {
+      "name": "getSGCBValues",
+      "params": [{ "$ref": "#/components/contentDescriptors/Association" }, { "$ref": "#/components/contentDescriptors/Sgcb" }],
+      "result": {
+        "name": "sgcb",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "numOfSG": { "type": "integer" },
+            "actSG": { "type": "integer" },
+            "editSG": { "type": "integer", "description": "0: no group is being edited." },
+            "cnfEdit": { "type": "boolean" },
+            "lActTm": { "$ref": "#/components/schemas/Time" }
+          }
+        }
+      }
+    },
+    {
+      "name": "selectActiveSG",
+      "params": [{ "$ref": "#/components/contentDescriptors/Association" }, { "$ref": "#/components/contentDescriptors/Sgcb" }, { "$ref": "#/components/contentDescriptors/SettingGroup" }],
+      "result": { "$ref": "#/components/contentDescriptors/Empty" }
+    },
+    {
+      "name": "selectEditSG",
+      "params": [{ "$ref": "#/components/contentDescriptors/Association" }, { "$ref": "#/components/contentDescriptors/Sgcb" }, { "$ref": "#/components/contentDescriptors/SettingGroup" }],
+      "result": { "$ref": "#/components/contentDescriptors/Empty" }
+    },
+    {
+      "name": "getEditSGValue",
+      "summary": "getDataValues with fc defaulting to SE.",
+      "params": [
+        { "$ref": "#/components/contentDescriptors/Association" },
+        { "name": "items", "required": true, "schema": { "type": "array", "minItems": 1, "items": { "$ref": "#/components/schemas/ReferenceWithOptionalFc" } } }
+      ],
+      "result": { "$ref": "#/components/contentDescriptors/ItemResults" }
+    },
+    {
+      "name": "setEditSGValue",
+      "summary": "setDataValues with fc defaulting to SE.",
+      "params": [
+        { "$ref": "#/components/contentDescriptors/Association" },
+        { "name": "items", "required": true, "schema": { "type": "array", "minItems": 1, "items": { "$ref": "#/components/schemas/WriteItemOptionalFc" } } }
+      ],
+      "result": { "$ref": "#/components/contentDescriptors/ItemResults" }
+    },
+    {
+      "name": "confirmEditSGValues",
+      "params": [{ "$ref": "#/components/contentDescriptors/Association" }, { "$ref": "#/components/contentDescriptors/Sgcb" }],
+      "result": { "$ref": "#/components/contentDescriptors/Empty" }
+    },
+    {
+      "name": "getFileDirectory",
+      "params": [
+        { "$ref": "#/components/contentDescriptors/Association" },
+        { "name": "directory", "schema": { "type": "string" }, "description": "Default: the server's root." },
+        { "name": "continueAfter", "schema": { "type": "string" }, "description": "Last name of the previous page when moreFollows was true." }
+      ],
+      "result": {
+        "name": "files",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "entries": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": { "name": { "type": "string" }, "size": { "type": "integer" }, "lastModified": { "$ref": "#/components/schemas/Time" } }
+              }
+            },
+            "moreFollows": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    {
+      "name": "getFile",
+      "params": [
+        { "$ref": "#/components/contentDescriptors/Association" },
+        { "$ref": "#/components/contentDescriptors/File" },
+        { "name": "maxSize", "schema": { "type": "integer", "minimum": 1, "maximum": 16777216, "default": 8388608 }, "description": "Bytes; larger files fail with -32004." }
+      ],
+      "result": {
+        "name": "file",
+        "schema": { "type": "object", "properties": { "size": { "type": "integer" }, "data": { "type": "string", "contentEncoding": "base64" } } }
+      },
+      "errors": [{ "$ref": "#/components/errors/LimitExceeded" }]
+    },
+    {
+      "name": "setFile",
+      "summary": "Upload a file. The IED pulls it from a staging file in the daemon's --tmp-dir (MMS ObtainFile).",
+      "params": [
+        { "$ref": "#/components/contentDescriptors/Association" },
+        { "$ref": "#/components/contentDescriptors/File" },
+        { "name": "data", "required": true, "schema": { "type": "string", "contentEncoding": "base64" } }
+      ],
+      "result": { "$ref": "#/components/contentDescriptors/Empty" }
+    },
+    {
+      "name": "deleteFile",
+      "params": [{ "$ref": "#/components/contentDescriptors/Association" }, { "$ref": "#/components/contentDescriptors/File" }],
+      "result": { "$ref": "#/components/contentDescriptors/Empty" }
+    }
+  ],
+  "x-notifications": [
+    {
+      "name": "report",
+      "summary": "A report from an RCB enabled with setBRCBValues/setURCBValues.",
+      "params": [
+        { "name": "association", "required": true, "schema": { "$ref": "#/components/schemas/AssociationId" } },
+        { "name": "rcb", "required": true, "schema": { "type": "string" }, "description": "MMS-form RCB reference, as returned by the set call." },
+        { "name": "rptId", "required": true, "schema": { "type": "string" } },
+        { "name": "dataSet", "schema": { "type": "string" } },
+        { "name": "seqNum", "schema": { "type": "integer" } },
+        { "name": "subSeqNum", "schema": { "type": "integer" } },
+        { "name": "moreSegmentsFollow", "schema": { "type": "boolean" } },
+        { "name": "timeOfEntry", "schema": { "$ref": "#/components/schemas/Time" } },
+        { "name": "confRev", "schema": { "type": "integer" } },
+        { "name": "bufOvfl", "schema": { "type": "boolean" } },
+        { "name": "entryId", "schema": { "type": "string", "pattern": "^[0-9a-f]*$" } },
+        {
+          "name": "values",
+          "required": true,
+          "description": "Included data set members only.",
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["index", "value"],
+              "properties": {
+                "index": { "type": "integer", "description": "Position in the data set." },
+                "reference": { "$ref": "#/components/schemas/ObjectReference" },
+                "fc": { "$ref": "#/components/schemas/FC" },
+                "reasons": { "type": "array", "items": { "enum": ["dataChange", "qualityChange", "dataUpdate", "integrity", "gi", "applicationTrigger"] } },
+                "value": { "$ref": "#/components/schemas/Value" }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "connectionLost",
+      "summary": "The IED connection dropped without release/abort. The association id is invalid from now on.",
+      "params": [{ "name": "association", "required": true, "schema": { "$ref": "#/components/schemas/AssociationId" } }]
+    },
+    {
+      "name": "commandTermination",
+      "summary": "CommandTermination for an enhanced-security control.",
+      "params": [
+        { "name": "association", "required": true, "schema": { "$ref": "#/components/schemas/AssociationId" } },
+        { "name": "object", "required": true, "schema": { "$ref": "#/components/schemas/ObjectReference" } },
+        { "name": "success", "required": true, "schema": { "type": "boolean" } },
+        { "name": "lastApplError", "schema": { "$ref": "#/components/schemas/LastApplError" } }
+      ]
+    },
+    {
+      "name": "goose",
+      "summary": "Reserved. GOOSE subscription needs raw Ethernet access and is not offered in 1.0; the 'goose' feature flag announces it.",
+      "params": []
+    }
+  ],
+  "components": {
+    "contentDescriptors": {
+      "Empty": { "name": "result", "schema": { "type": "object", "maxProperties": 0 } },
+      "Association": { "name": "association", "required": true, "schema": { "$ref": "#/components/schemas/AssociationId" } },
+      "DataSet": { "name": "dataSet", "required": true, "schema": { "type": "string" }, "description": "LD/LN.Name, or @Name for an association-specific data set." },
+      "Rcb": { "name": "rcb", "required": true, "schema": { "type": "string" }, "description": "LD/LN.Name (the .BR./.RP. part is added) or the MMS form LD/LN.BR.Name." },
+      "RcbResult": {
+        "name": "rcb",
+        "schema": {
+          "type": "object",
+          "properties": { "rcb": { "type": "string", "description": "Resolved reference (LD/LN.BR.Name or LD/LN.RP.Name)." }, "values": { "$ref": "#/components/schemas/RcbValues" } }
+        }
+      },
+      "Sgcb": { "name": "sgcb", "required": true, "schema": { "type": "string" }, "description": "LD/LLN0.SGCB" },
+      "SettingGroup": { "name": "settingGroup", "required": true, "schema": { "type": "integer", "minimum": 0, "maximum": 255 } },
+      "File": { "name": "file", "required": true, "schema": { "type": "string" } },
+      "ControlObject": { "name": "object", "required": true, "schema": { "$ref": "#/components/schemas/ObjectReference" }, "description": "Controllable data object, e.g. LD/CSWI1.Pos." },
+      "CtlVal": { "name": "ctlVal", "required": true, "schema": { "$ref": "#/components/schemas/Value" } },
+      "Originator": {
+        "name": "originator",
+        "schema": {
+          "type": "object",
+          "properties": { "orCat": { "type": "integer", "minimum": 0, "maximum": 8, "default": 3 }, "orIdent": { "type": "string", "default": "iec61850d" } }
+        }
+      },
+      "InterlockCheck": { "name": "interlockCheck", "schema": { "type": "boolean", "default": false } },
+      "SynchroCheck": { "name": "synchroCheck", "schema": { "type": "boolean", "default": false } },
+      "Test": { "name": "test", "schema": { "type": "boolean", "default": false } },
+      "ControlResult": {
+        "name": "control",
+        "schema": { "type": "object", "properties": { "controlModel": { "$ref": "#/components/schemas/ControlModel" } } }
+      },
+      "ItemResults": {
+        "name": "results",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "results": {
+              "type": "array",
+              "description": "One entry per request item, in order.",
+              "items": {
+                "oneOf": [
+                  { "type": "object", "required": ["value"], "properties": { "value": { "$ref": "#/components/schemas/Value" } } },
+                  { "type": "object", "required": ["error"], "properties": { "error": { "$ref": "#/components/schemas/Error" } } },
+                  { "type": "object", "maxProperties": 0 }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "AssociationId": { "type": "string", "pattern": "^a[0-9]+$" },
+      "ObjectReference": { "type": "string", "description": "LD/LN.DO[.DA...] (ACSI form, dots, no FC)." },
+      "Names": { "type": "array", "items": { "type": "string" } },
+      "FC": { "enum": ["ST", "MX", "SP", "SV", "CF", "DC", "SG", "SE", "SR", "OR", "BL", "EX", "CO", "US", "MS", "RP", "BR", "LG", "GO"] },
+      "Time": { "type": "string", "format": "date-time", "description": "UTC, millisecond precision, e.g. 2026-01-31T12:00:00.000Z." },
+      "ReferenceWithFc": {
+        "type": "object",
+        "required": ["reference", "fc"],
+        "properties": { "reference": { "$ref": "#/components/schemas/ObjectReference" }, "fc": { "$ref": "#/components/schemas/FC" } }
+      },
+      "ReferenceWithOptionalFc": {
+        "type": "object",
+        "required": ["reference"],
+        "properties": { "reference": { "$ref": "#/components/schemas/ObjectReference" }, "fc": { "$ref": "#/components/schemas/FC" } }
+      },
+      "WriteItem": {
+        "type": "object",
+        "required": ["reference", "fc", "value"],
+        "properties": { "reference": { "$ref": "#/components/schemas/ObjectReference" }, "fc": { "$ref": "#/components/schemas/FC" }, "value": { "$ref": "#/components/schemas/Value" } }
+      },
+      "WriteItemOptionalFc": {
+        "type": "object",
+        "required": ["reference", "value"],
+        "properties": { "reference": { "$ref": "#/components/schemas/ObjectReference" }, "fc": { "$ref": "#/components/schemas/FC" }, "value": { "$ref": "#/components/schemas/Value" } }
+      },
+      "AssociationInfo": {
+        "type": "object",
+        "required": ["association", "host", "port", "tls"],
+        "properties": {
+          "association": { "$ref": "#/components/schemas/AssociationId" },
+          "host": { "type": "string" },
+          "port": { "type": "integer" },
+          "tls": { "type": "boolean" },
+          "state": { "enum": ["connecting", "connected", "closing", "closed"] }
+        }
+      },
+      "TlsOptions": {
+        "type": "object",
+        "description": "Certificates and keys are PEM text.",
+        "properties": {
+          "caCertificates": { "type": "array", "items": { "type": "string" } },
+          "allowedCertificates": { "type": "array", "items": { "type": "string" }, "description": "Pinned server certificates." },
+          "certificate": { "type": "string" },
+          "privateKey": { "type": "string" },
+          "privateKeyPassword": { "type": "string" },
+          "verifyChain": { "type": "boolean", "default": true },
+          "allowOnlyKnownCertificates": { "type": "boolean", "default": false },
+          "minVersion": { "enum": ["1.2", "1.3"], "default": "1.2" }
+        }
+      },
+      "IsoParameters": {
+        "type": "object",
+        "properties": {
+          "remoteApTitle": { "type": "string", "description": "Dotted OID, e.g. 1.1.1.999" },
+          "remoteAeQualifier": { "type": "integer" },
+          "localApTitle": { "type": "string" },
+          "localAeQualifier": { "type": "integer" }
+        }
+      },
+      "Value": {
+        "type": "object",
+        "required": ["type"],
+        "description": "MMS value. See protocol/README.md for the encoding of each type.",
+        "oneOf": [
+          { "properties": { "type": { "const": "boolean" }, "value": { "type": "boolean" } }, "required": ["value"] },
+          { "properties": { "type": { "enum": ["int", "uint"] }, "value": { "type": "integer" } }, "required": ["value"] },
+          { "properties": { "type": { "const": "float" }, "value": { "oneOf": [{ "type": "number" }, { "enum": ["NaN", "Infinity", "-Infinity"] }] }, "bits": { "enum": [32, 64] } }, "required": ["value"] },
+          { "properties": { "type": { "const": "bitString" }, "value": { "type": "string", "pattern": "^[01]*$" } }, "required": ["value"] },
+          { "properties": { "type": { "const": "octetString" }, "value": { "type": "string", "pattern": "^([0-9a-f]{2})*$" } }, "required": ["value"] },
+          { "properties": { "type": { "enum": ["visibleString", "unicodeString"] }, "value": { "type": "string" } }, "required": ["value"] },
+          { "properties": { "type": { "const": "utcTime" }, "value": { "$ref": "#/components/schemas/Time" }, "quality": { "$ref": "#/components/schemas/TimeQuality" } }, "required": ["value"] },
+          { "properties": { "type": { "const": "binaryTime" }, "value": { "$ref": "#/components/schemas/Time" } }, "required": ["value"] },
+          { "properties": { "type": { "enum": ["structure", "array"] }, "value": { "type": "array", "items": { "$ref": "#/components/schemas/Value" } } }, "required": ["value"] },
+          { "properties": { "type": { "const": "error" }, "value": { "type": "string", "description": "MMS data access error, e.g. object-non-existent." } }, "required": ["value"] },
+          { "properties": { "type": { "const": "other" }, "value": { "type": "string" } } }
+        ]
+      },
+      "TimeQuality": {
+        "type": "object",
+        "properties": {
+          "leapSecondsKnown": { "type": "boolean" },
+          "clockFailure": { "type": "boolean" },
+          "clockNotSynchronized": { "type": "boolean" },
+          "timeAccuracy": { "type": "integer", "minimum": 0, "maximum": 31 }
+        }
+      },
+      "TypeSpec": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "name": { "type": "string" },
+          "type": { "enum": ["boolean", "int", "uint", "float", "bitString", "octetString", "visibleString", "unicodeString", "utcTime", "binaryTime", "structure", "array", "other"] },
+          "bits": { "type": "integer", "description": "int, uint, float" },
+          "size": { "type": "integer", "description": "Maximum length of strings; element count of arrays." },
+          "variable": { "type": "boolean", "description": "Strings: length may be shorter than size." },
+          "withDate": { "type": "boolean", "description": "binaryTime" },
+          "components": { "type": "array", "items": { "$ref": "#/components/schemas/TypeSpec" } },
+          "element": { "$ref": "#/components/schemas/TypeSpec" }
+        }
+      },
+      "OptFlds": { "type": "array", "items": { "enum": ["sequenceNumber", "timeStamp", "reasonForInclusion", "dataSet", "dataReference", "bufferOverflow", "entryId", "confRevision"] } },
+      "TrgOps": { "type": "array", "items": { "enum": ["dataChange", "qualityChange", "dataUpdate", "integrity", "gi"] } },
+      "RcbValues": {
+        "type": "object",
+        "properties": {
+          "rptId": { "type": "string" },
+          "rptEna": { "type": "boolean" },
+          "datSet": { "type": "string", "description": "LD/LN.Name" },
+          "confRev": { "type": "integer" },
+          "optFlds": { "$ref": "#/components/schemas/OptFlds" },
+          "bufTm": { "type": "integer" },
+          "sqNum": { "type": "integer" },
+          "trgOps": { "$ref": "#/components/schemas/TrgOps" },
+          "intgPd": { "type": "integer" },
+          "gi": { "type": "boolean" },
+          "buffered": { "type": "boolean" },
+          "resv": { "type": "boolean", "description": "URCB" },
+          "owner": { "type": "string", "description": "Hex, when the server exposes it." },
+          "purgeBuf": { "type": "boolean", "description": "BRCB" },
+          "entryId": { "type": "string", "description": "BRCB, hex" },
+          "timeOfEntry": { "$ref": "#/components/schemas/Time" },
+          "resvTms": { "type": "integer", "description": "BRCB" }
+        }
+      },
+      "RcbWrite": {
+        "type": "object",
+        "description": "Only the given attributes are written, in one SetRCBValues request.",
+        "properties": {
+          "rptId": { "type": "string" },
+          "rptEna": { "type": "boolean" },
+          "datSet": { "type": "string" },
+          "optFlds": { "$ref": "#/components/schemas/OptFlds" },
+          "bufTm": { "type": "integer" },
+          "trgOps": { "$ref": "#/components/schemas/TrgOps" },
+          "intgPd": { "type": "integer" },
+          "gi": { "type": "boolean" },
+          "resv": { "type": "boolean" },
+          "purgeBuf": { "type": "boolean" },
+          "entryId": { "type": "string", "pattern": "^([0-9a-f]{2})*$" },
+          "resvTms": { "type": "integer" }
+        }
+      },
+      "ControlModel": { "enum": ["status-only", "direct-with-normal-security", "sbo-with-normal-security", "direct-with-enhanced-security", "sbo-with-enhanced-security", "unknown"] },
+      "LastApplError": {
+        "type": "object",
+        "properties": {
+          "ctlNum": { "type": "integer" },
+          "error": { "type": "integer" },
+          "errorName": { "type": "string" },
+          "addCause": { "type": "integer" },
+          "addCauseName": { "type": "string" }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": { "type": "integer" },
+          "message": { "type": "string" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "serviceError": { "type": "string" },
+              "detail": { "type": "string" },
+              "lastApplError": { "$ref": "#/components/schemas/LastApplError" },
+              "controlModel": { "$ref": "#/components/schemas/ControlModel" }
+            }
+          }
+        }
+      }
+    },
+    "errors": {
+      "Unauthorized": { "code": -32001, "message": "Unauthorized" },
+      "UnknownAssociation": { "code": -32002, "message": "Unknown association" },
+      "VersionMismatch": { "code": -32003, "message": "Protocol version mismatch" },
+      "LimitExceeded": { "code": -32004, "message": "Limit exceeded" }
+    }
+  }
+}

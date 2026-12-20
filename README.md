@@ -10,14 +10,51 @@ This program is free software under the **GNU General Public License, version 3*
 
 This repo will be made public before the app's first external release. It must only ever contain material that can be published: no secrets, no customer ICD/SCD files, and nothing proprietary from any employer or vendor.
 
-## Layout (planned)
+## Layout
 
 | Path | Contents |
 | :--- | :--- |
-| `third_party/` | Submodule: [`thirdparty`](https://github.com/Summitronics/thirdparty) (libIEC61850, mbedTLS, cJSON) |
-| `src/` | The daemon |
-| `protocol/` | Protocol specification and JSON Schema — draft in [`protocol/README.md`](protocol/README.md) |
-| `cmake/` | Android NDK and host toolchains |
-| `tools/ied-sim/` | Docker IED simulator built from libIEC61850's example servers, used in CI |
+| `third_party/` | Submodule: [`thirdparty`](https://github.com/Summitronics/thirdparty) (libIEC61850 1.6.3, Mbed TLS 3.6, cJSON) |
+| `src/` | The daemon (C11) |
+| `protocol/` | Protocol 1.0: [specification](protocol/README.md) and [OpenRPC / JSON Schema document](protocol/iec61850d.openrpc.json) |
+| `cmake/` | Builds libIEC61850 from a prepared copy of the submodule with the pinned Mbed TLS |
+| `tests/` | Integration tests (Python standard library only) and a protocol-document consistency check |
+| `tools/ied-sim/` | IED simulator: libIEC61850's example servers in a Docker image, plus a throwaway test PKI generator |
 
-Builds will target `arm64-v8a`, `armeabi-v7a`, `x86_64` and a Linux host build.
+## Building
+
+Requires CMake 3.22+, Ninja and a C compiler; Android builds need the NDK (`ANDROID_NDK_HOME`). Fetch the submodules first:
+
+```sh
+git submodule update --init --recursive
+cmake --preset host && cmake --build build/host                  # build/host/iec61850d
+cmake --preset host-debug && cmake --build build/host-debug      # ASan + UBSan
+cmake --preset android-arm64-v8a && cmake --build build/android-arm64-v8a
+```
+
+The Android presets (`android-arm64-v8a`, `android-armeabi-v7a`, `android-x86_64`, API 29) produce a PIE executable named `libiec61850d.so`. The app ships it in `jniLibs/<abi>/` so the installer extracts it to the native library directory, the one place an app may execute files from, and starts it from there.
+
+## Running
+
+```sh
+echo "$TOKEN" | build/host/iec61850d --socket /tmp/iec61850d.sock   # prints READY, exits when stdin closes
+```
+
+See the [protocol specification](protocol/README.md) for the handshake, methods, notifications and error codes.
+
+## Testing
+
+The tests start the daemon themselves and need the simulator, which listens on ports 10102–10106 and 3782 (TLS):
+
+```sh
+docker build -f tools/ied-sim/Dockerfile -t iec61850-ied-sim .
+tools/ied-sim/gen-test-pki.sh build/test-pki
+docker run -d --rm --name ied-sim -p 127.0.0.1:10102-10106:10102-10106 -p 127.0.0.1:3782:3782 \
+  -v "$PWD/build/test-pki:/opt/ied-sim/tls:ro" iec61850-ied-sim
+python3 -m unittest discover -s tests -v
+IEC61850D_BIN=build/host-debug/iec61850d python3 -m unittest discover -s tests -v
+```
+
+To test an Android build, push it to a device or emulator and set `IEC61850D_ADB_SERIAL`; see the header of [`tests/test_integration.py`](tests/test_integration.py).
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on the self-hosted `homelab` runner. It builds all presets, runs the suite against the simulator with the release and sanitizer builds and with the x86_64 build in an Android emulator, and uploads the binaries.
