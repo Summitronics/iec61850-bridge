@@ -2,7 +2,7 @@
   "openrpc": "1.3.2",
   "info": {
     "title": "iec61850d",
-    "version": "1.0",
+    "version": "1.0.0",
     "description": "IEC 61850 ACSI client services as JSON-RPC 2.0 over a framed Unix socket. Transport, handshake and error model: protocol/README.md. Daemon-to-client notifications are listed under x-notifications.",
     "license": { "name": "GPL-3.0-or-later" }
   },
@@ -12,7 +12,7 @@
       "summary": "Authenticate with the one-time token and agree on the protocol major version. Must be the first request.",
       "params": [
         { "name": "token", "required": true, "schema": { "type": "string" } },
-        { "name": "protocolVersion", "required": true, "schema": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+$" } },
+        { "name": "protocolVersion", "required": true, "schema": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$" }, "description": "The SemVer of the protocol the client was written against; only MAJOR has to match." },
         { "name": "client", "schema": { "type": "string" }, "description": "Free-form client name for the daemon log." }
       ],
       "result": {
@@ -21,9 +21,9 @@
           "type": "object",
           "required": ["protocolVersion", "daemon", "version", "libraries", "features"],
           "properties": {
-            "protocolVersion": { "type": "string" },
+            "protocolVersion": { "type": "string", "description": "SemVer of the protocol the daemon speaks." },
             "daemon": { "const": "iec61850d" },
-            "version": { "type": "string" },
+            "version": { "type": "string", "description": "SemVer of the daemon build, e.g. 0.1.0 or 0.1.1-dev.4+g1a2b3c4." },
             "libraries": { "type": "object", "additionalProperties": { "type": "string" } },
             "features": { "type": "array", "items": { "enum": ["model", "data", "dataSets", "reporting", "control", "settingGroups", "files", "tls", "goose"] } }
           }

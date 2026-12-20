@@ -14,7 +14,7 @@ import tempfile
 import threading
 import queue
 
-PROTOCOL_VERSION = "1.0"
+PROTOCOL_VERSION = "1.0.0"
 ADB_SERIAL = os.environ.get("IEC61850D_ADB_SERIAL")
 ADB = os.environ.get("ADB", "adb")
 DEVICE_TMP = "/data/local/tmp"
@@ -46,13 +46,15 @@ class Daemon:
         cmd = [binary, "--socket", self.socket_path, "--tmp-dir", self.tmp, *extra_args]
         if ADB_SERIAL:
             cmd = [ADB, "-s", ADB_SERIAL, "shell", *cmd]
-        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        # stderr goes to a file: nobody reads a pipe, and a full pipe would block the daemon.
+        self.stderr = tempfile.TemporaryFile()
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr)
         self.proc.stdin.write((self.token + "\n").encode())
         self.proc.stdin.flush()
         line = self.proc.stdout.readline().decode().strip()
         if line != "READY":
             self.stop()
-            raise RuntimeError(f"daemon did not become ready: {line!r} {self.proc.stderr.read().decode()}")
+            raise RuntimeError(f"daemon did not become ready: {line!r}\n{self.log()}")
         self.address = self.socket_path
         if ADB_SERIAL:
             out = subprocess.check_output(
@@ -66,6 +68,11 @@ class Daemon:
             c.hello(token or self.token)
         return c
 
+    def log(self, tail=60):
+        """The last lines the daemon wrote to stderr (sanitizer reports land here too)."""
+        self.stderr.seek(0)
+        return "\n".join(self.stderr.read().decode(errors="replace").splitlines()[-tail:])
+
     def stop(self, timeout=10):
         if self.proc.poll() is None:
             try:
@@ -77,7 +84,7 @@ class Daemon:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait()
-        for f in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+        for f in (self.proc.stdin, self.proc.stdout):
             try:
                 f.close()
             except OSError:

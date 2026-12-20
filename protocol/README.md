@@ -1,10 +1,16 @@
-# iec61850d protocol 1.0
+# iec61850d protocol 1.0.0
 
 This document describes how a client talks to `iec61850d`. The machine-readable definition of every method, parameter, result and notification is [`iec61850d.openrpc.json`](iec61850d.openrpc.json) (OpenRPC 1.3, JSON Schema). Clients generate their models from it, and `tests/test_protocol_doc.py` keeps it in step with the daemon.
 
 ## Versioning
 
-The protocol version is `MAJOR.MINOR`. The minor version grows with backwards-compatible additions: new methods, new optional parameters, new result fields, new notifications. Clients must ignore result fields and notifications they don't know. Anything else bumps the major version. The daemon refuses a client whose major version differs from its own.
+The protocol has its own [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html) version, separate from the daemon's version:
+
+- **MAJOR** goes up for any incompatible change: a removed or renamed method, parameter or field, a changed meaning, or a new required parameter.
+- **MINOR** goes up for backwards-compatible additions: new methods, optional parameters, result fields or notifications. Clients must ignore result fields and notifications they don't know.
+- **PATCH** goes up for corrections to this document or the schema that don't change any message.
+
+The version changes in the same commit as the protocol change, and is recorded in the daemon's [changelog](../CHANGELOG.md). The daemon accepts any client whose MAJOR matches its own. A daemon release that raises the protocol MAJOR is itself a MAJOR release, or a MINOR one while the daemon is at 0.y.z.
 
 ## Transport
 
@@ -31,12 +37,12 @@ The first request on a connection must be `protocol.hello`:
 
 ```json
 {"jsonrpc": "2.0", "id": 1, "method": "protocol.hello",
- "params": {"token": "3f9c…", "protocolVersion": "1.0", "client": "com.summitronics.iec61850/1.0.0"}}
+ "params": {"token": "3f9c…", "protocolVersion": "1.0.0", "client": "com.summitronics.iec61850/1.0.0"}}
 ```
 
 ```json
 {"jsonrpc": "2.0", "id": 1, "result": {
-  "protocolVersion": "1.0", "daemon": "iec61850d", "version": "0.1.0",
+  "protocolVersion": "1.0.0", "daemon": "iec61850d", "version": "0.1.0",
   "libraries": {"libiec61850": "1.6.3", "mbedtls": "3.6.8"},
   "features": ["model", "data", "dataSets", "reporting", "control", "settingGroups", "files", "tls"]}}
 ```

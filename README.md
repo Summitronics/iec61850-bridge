@@ -16,8 +16,9 @@ This repo will be made public before the app's first external release. It must o
 | :--- | :--- |
 | `third_party/` | Submodule: [`thirdparty`](https://github.com/Summitronics/thirdparty) (libIEC61850 1.6.3, Mbed TLS 3.6, cJSON) |
 | `src/` | The daemon (C11) |
-| `protocol/` | Protocol 1.0: [specification](protocol/README.md) and [OpenRPC / JSON Schema document](protocol/iec61850d.openrpc.json) |
-| `cmake/` | Builds libIEC61850 from a prepared copy of the submodule with the pinned Mbed TLS |
+| `protocol/` | Protocol 1.0.0: [specification](protocol/README.md) and [OpenRPC / JSON Schema document](protocol/iec61850d.openrpc.json) |
+| `cmake/` | Builds libIEC61850 from a prepared copy of the submodule with the pinned Mbed TLS; derives the build version from git |
+| `VERSION`, `CHANGELOG.md` | Last released version and the change log ([versioning](#versioning-and-releases)) |
 | `tests/` | Integration tests (Python standard library only) and a protocol-document consistency check |
 | `tools/ied-sim/` | IED simulator: libIEC61850's example servers in a Docker image, plus a throwaway test PKI generator |
 
@@ -57,4 +58,27 @@ IEC61850D_BIN=build/host-debug/iec61850d python3 -m unittest discover -s tests -
 
 To test an Android build, push it to a device or emulator and set `IEC61850D_ADB_SERIAL`; see the header of [`tests/test_integration.py`](tests/test_integration.py).
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on the self-hosted `homelab` runner. It builds all presets, runs the suite against the simulator with the release and sanitizer builds and with the x86_64 build in an Android emulator, and uploads the binaries.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on the self-hosted `homelab` runner.
+
+## Versioning and releases
+
+Two things carry a [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) number:
+
+- **The daemon**, in [`VERSION`](VERSION). Its public API is the command line, the socket and stdin contract, and the protocol it speaks. `VERSION` holds the last released version (`0.0.0` until the first release) and changes only in a release commit.
+- **The protocol**, `IEC61850D_PROTOCOL_VERSION` in `CMakeLists.txt` and `info.version` in the OpenRPC document. It changes in the commit that changes the protocol ([rules](protocol/README.md#versioning)). A protocol MAJOR change makes the next daemon release a MAJOR release (MINOR while the daemon is at 0.y.z).
+
+| Change since the last release | Daemon bump (from 1.0.0) | Daemon bump (0.y.z) |
+| :--- | :--- | :--- |
+| Incompatible: removed or changed option, method or field, protocol MAJOR | MAJOR | MINOR |
+| Compatible addition: new option, method, field, protocol MINOR | MINOR | PATCH |
+| Fixes only | PATCH | PATCH |
+
+Commits add their notable changes under `[Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md) and never touch `VERSION`.
+
+`iec61850d --version` and `protocol.hello` report the exact build. A build of a release tag reports that version. Any other commit reports a pre-release that sorts between two releases, such as `0.1.1-dev.4+g1a2b3c4` (four commits after `v0.1.0`), with `.dirty` added for uncommitted changes.
+
+To release, check that CI is green on `main`, then:
+1. Make a commit named `Release x.y.z` that sets `VERSION` and turns `[Unreleased]` into `## [x.y.z] - YYYY-MM-DD`.
+2. Push a signed annotated tag, `git tag -s vx.y.z -m x.y.z`.
+
+[`release.yml`](.github/workflows/release.yml) then checks the tag against `VERSION`, the changelog and `main`, and runs the full CI on the tagged commit. It publishes a GitHub Release with the Linux and Android binaries, a complete source tarball that includes the submodules, and `SHA256SUMS`. Pre-releases (`-alpha.N`, `-beta.N`, `-rc.N`) are marked as such. Published tags are never moved; a broken release is fixed by the next patch. It builds all presets, runs the suite against the simulator with the release and sanitizer builds and with the x86_64 build in an Android emulator, and uploads the binaries.

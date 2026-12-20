@@ -30,6 +30,15 @@ SIM = os.environ.get("IEC61850D_SIM_HOST", "10.0.2.2" if ADB_SERIAL else "127.0.
 TEST_HOST = "10.0.2.2" if ADB_SERIAL else "127.0.0.1"
 SIM_LOCAL = "127.0.0.1" if ADB_SERIAL else SIM
 local_only = unittest.skipIf(ADB_SERIAL, "inspects the local daemon process")
+# https://semver.org/#is-there-a-suggested-regular-expression-regex-to-check-a-semver-string
+SEMVER = (r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+          r"(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?"
+          r"(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$")
+
+
+def assert_clean_exit(test, daemon):
+    rc = daemon.stop()
+    test.assertEqual(rc, 0, f"daemon exited with {rc}; its stderr:\n{daemon.log()}")
 
 
 def daemon_cmd(*args):
@@ -98,7 +107,7 @@ class DaemonTestCase(unittest.TestCase):
 
     def tearDown(self):
         self.client.close()
-        self.assertEqual(self.daemon.stop(), 0)
+        assert_clean_exit(self, self.daemon)
 
     def call(self, method, **params):
         return self.client.call(method, params)
@@ -110,7 +119,8 @@ class DaemonTestCase(unittest.TestCase):
 class ProtocolTests(unittest.TestCase):
     def test_version_flag(self):
         out = subprocess.run(daemon_cmd("--version"), capture_output=True, text=True, check=True).stdout
-        self.assertIn("protocol 1.0", out)
+        self.assertIn("protocol 1.0.0", out)
+        self.assertRegex(out.split()[1], SEMVER)
         self.assertIn("libiec61850 1.6.3", out)
 
     def test_rejects_short_token(self):
@@ -122,7 +132,8 @@ class ProtocolTests(unittest.TestCase):
         try:
             c = d.connect(hello=False)
             r = c.hello(d.token)
-            self.assertEqual(r["protocolVersion"], "1.0")
+            self.assertEqual(r["protocolVersion"], "1.0.0")
+            self.assertRegex(r["version"], SEMVER)
             self.assertIn("libiec61850", r["libraries"])
             self.assertIn("tls", r["features"])
             with self.assertRaises(RpcError) as cm:
@@ -130,7 +141,7 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(cm.exception.code, -32600)
             c.close()
         finally:
-            self.assertEqual(d.stop(), 0)
+            assert_clean_exit(self, d)
 
     def test_bad_token_closes_connection(self):
         d = Daemon(BIN)
@@ -159,7 +170,7 @@ class ProtocolTests(unittest.TestCase):
         try:
             c = d.connect(hello=False)
             with self.assertRaises(RpcError) as cm:
-                c.call("protocol.hello", {"token": d.token, "protocolVersion": "2.0"})
+                c.call("protocol.hello", {"token": d.token, "protocolVersion": "2.0.0"})
             self.assertEqual(cm.exception.code, -32003)
         finally:
             d.stop()
@@ -186,7 +197,7 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(c.call("listAssociations"), {"associations": []})
             c.close()
         finally:
-            self.assertEqual(d.stop(), 0)
+            assert_clean_exit(self, d)
 
     def test_oversized_frame_closes_connection(self):
         d = Daemon(BIN)
@@ -198,7 +209,7 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(c2.call("listAssociations"), {"associations": []})
             c2.close()
         finally:
-            self.assertEqual(d.stop(), 0)
+            assert_clean_exit(self, d)
 
     def test_client_limit(self):
         d = Daemon(BIN)
@@ -213,14 +224,14 @@ class ProtocolTests(unittest.TestCase):
             for c in clients:
                 c.close()
         finally:
-            self.assertEqual(d.stop(), 0)
+            assert_clean_exit(self, d)
 
     @local_only
     def test_exits_when_stdin_closes(self):
         d = Daemon(BIN)
         path = d.socket_path
         self.assertTrue(os.path.exists(path))
-        self.assertEqual(d.stop(), 0)
+        assert_clean_exit(self, d)
         self.assertFalse(os.path.exists(path))
 
     def test_abstract_socket_and_shutdown(self):

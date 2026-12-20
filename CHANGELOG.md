@@ -1,0 +1,15 @@
+# Changelog
+
+All notable changes to `iec61850d` are documented here. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the project is versioned with [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as described in the [README](README.md#versioning-and-releases). Protocol version changes are listed here too.
+
+## [Unreleased]
+
+### Added
+
+- `iec61850d`, a daemon serving the IEC 61850-7-2 ACSI services as JSON-RPC 2.0 over a framed Unix socket. It covers association, model browsing, data, data sets, reporting, control, setting groups and files, over TCP or TLS, with optional ACSE password authentication.
+- Protocol 1.0.0: the specification, plus an OpenRPC document with JSON Schema, in `protocol/`.
+- Builds for Linux and for Android `arm64-v8a`, `armeabi-v7a` and `x86_64` (API 29 and later).
+- An IED simulator (`tools/ied-sim`), integration tests, and CI on the homelab runner.
+- Build versions derived from git (`0.0.1-dev.N+g<sha>` between releases), and a release workflow.
+
+[Unreleased]: https://github.com/Summitronics/iec61850-bridge/commits/main
