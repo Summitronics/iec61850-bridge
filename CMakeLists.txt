@@ -51,12 +51,38 @@ if(ANDROID)
       execute_process(COMMAND "${CMAKE_AR}" rcs "${_stubs}/lib${l}.a")
     endif()
   endforeach()
-  target_link_directories(iec61850d PRIVATE "${_stubs}")
-  target_link_options(iec61850d PRIVATE -pie)
-  target_link_libraries(iec61850d PRIVATE log)
 endif()
 if(IEC61850D_ANDROID_LIBNAME)
   set_target_properties(iec61850d PROPERTIES OUTPUT_NAME "libiec61850d.so")
 endif()
 
-install(TARGETS iec61850d RUNTIME DESTINATION bin)
+# The demo IED embeds demo/substation.cfg, which demo/gen-config.sh derives from the sample SCD.
+set(_demo_cfg "${CMAKE_CURRENT_SOURCE_DIR}/demo/substation.cfg")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_demo_cfg}")
+file(READ "${_demo_cfg}" _demo_hex HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _demo_hex "${_demo_hex}")
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/demo_model.h"
+  CONTENT "/* Generated from demo/substation.cfg. */\nstatic const unsigned char demo_model_cfg[] = {@_demo_hex@};\n"
+  @ONLY)
+
+add_executable(iec61850-demo-ied src/demo/demo_ied.c)
+target_include_directories(iec61850-demo-ied PRIVATE "${CMAKE_BINARY_DIR}/generated" ${LIBIEC61850_INCLUDE_DIRS})
+target_compile_definitions(iec61850-demo-ied PRIVATE
+  _GNU_SOURCE
+  IEC61850D_VERSION="${IEC61850D_BUILD_VERSION}"
+  IEC61850D_LIBIEC61850_VERSION="${LIBIEC61850_VERSION}")
+target_compile_options(iec61850-demo-ied PRIVATE -Wall -Wextra -Wno-unused-parameter)
+target_link_libraries(iec61850-demo-ied PRIVATE iec61850 m)
+
+if(ANDROID)
+  foreach(t iec61850d iec61850-demo-ied)
+    target_link_directories(${t} PRIVATE "${_stubs}")
+    target_link_options(${t} PRIVATE -pie)
+    target_link_libraries(${t} PRIVATE log)
+  endforeach()
+endif()
+if(IEC61850D_ANDROID_LIBNAME)
+  set_target_properties(iec61850-demo-ied PROPERTIES OUTPUT_NAME "libiec61850-demo-ied.so")
+endif()
+
+install(TARGETS iec61850d iec61850-demo-ied RUNTIME DESTINATION bin)

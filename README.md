@@ -15,7 +15,8 @@ This repo will be made public before the app's first external release. It must o
 | Path | Contents |
 | :--- | :--- |
 | `third_party/` | Submodule: [`thirdparty`](https://github.com/Summitronics/thirdparty) (libIEC61850 1.6.3, Mbed TLS 3.6, cJSON) |
-| `src/` | The daemon (C11) |
+| `src/` | The daemon (C11), and the demo IED in `src/demo/` |
+| `demo/` | The demo IED's sample substation: [`substation.scd`](demo/substation.scd) and the model generated from it |
 | `protocol/` | Protocol 1.0.0: [specification](protocol/README.md) and [OpenRPC / JSON Schema document](protocol/iec61850d.openrpc.json) |
 | `cmake/` | Builds libIEC61850 from a prepared copy of the submodule with the pinned Mbed TLS; derives the build version from git |
 | `VERSION`, `CHANGELOG.md` | Last released version and the change log ([versioning](#versioning-and-releases)) |
@@ -28,12 +29,12 @@ Requires CMake 3.22+, Ninja and a C compiler; Android builds need the NDK (`ANDR
 
 ```sh
 git submodule update --init --recursive
-cmake --preset host && cmake --build build/host                  # build/host/iec61850d
+cmake --preset host && cmake --build build/host                  # build/host/iec61850d, iec61850-demo-ied
 cmake --preset host-debug && cmake --build build/host-debug      # ASan + UBSan
 cmake --preset android-arm64-v8a && cmake --build build/android-arm64-v8a
 ```
 
-The Android presets (`android-arm64-v8a`, `android-armeabi-v7a`, `android-x86_64`, API 29) produce a PIE executable named `libiec61850d.so`. The app ships it in `jniLibs/<abi>/` so the installer extracts it to the native library directory, the one place an app may execute files from, and starts it from there.
+The Android presets (`android-arm64-v8a`, `android-armeabi-v7a`, `android-x86_64`, API 29) produce PIE executables named `libiec61850d.so` and `libiec61850-demo-ied.so`. The app ships it in `jniLibs/<abi>/` so the installer extracts it to the native library directory, the one place an app may execute files from, and starts it from there.
 
 ## Running
 
@@ -43,9 +44,25 @@ echo "$TOKEN" | build/host/iec61850d --socket /tmp/iec61850d.sock   # prints REA
 
 See the [protocol specification](protocol/README.md) for the handshake, methods, notifications and error codes.
 
+### Demo IED
+
+`iec61850-demo-ied` is a simulated IED for demos, first runs and app review, where no real IED is reachable. It serves the 11 kV feeder bay in [`demo/substation.scd`](demo/substation.scd) on `127.0.0.1:10102` until stdin closes:
+
+```sh
+build/host/iec61850-demo-ied --port 10102     # prints READY; --bind 0.0.0.0 to reach it from elsewhere
+```
+
+| Logical device | Contents |
+| :--- | :--- |
+| `DemoCtrl` | Circuit breaker `XCBR1` operated through `CSWI1.Pos` (select before operate), busbar disconnector `XSWI1` through `CSWI2.Pos` (direct, enhanced security; interlocked: it only moves with the breaker open), lamp test `GGIO1.SPCSO1`. Data set `Positions` with reports `PositionsRCB` and `PositionsBRCB`. |
+| `DemoMeas` | `MMXU1`: a varying load around 6.5 MW, frequency, phase currents and voltages. They drop to zero when the breaker or disconnector opens. Data set `Measurements` with an integrity report every 2 s. |
+| `DemoProt` | Definite-time overcurrent `PTOC1`: start above `StrVal` (800 A, writable, FC SP), trip `PTRC1.Tr` after `OpDlTmms` (300 ms), which opens the breaker. Data set `Trips` with report `TripsRCB`. |
+
+The executable embeds `demo/substation.cfg`. After changing the SCD, run [`demo/gen-config.sh`](demo/gen-config.sh) (needs Java) and commit both files.
+
 ## Testing
 
-The tests start the daemon themselves and need the simulator, which listens on ports 10102–10106 and 3782 (TLS):
+The tests start the daemon and the demo IED themselves, and need the simulator, which listens on ports 10102–10106 and 3782 (TLS):
 
 ```sh
 docker build -f tools/ied-sim/Dockerfile -t iec61850-ied-sim .
@@ -53,7 +70,8 @@ tools/ied-sim/gen-test-pki.sh build/test-pki
 docker run -d --rm --name ied-sim -p 127.0.0.1:10102-10106:10102-10106 -p 127.0.0.1:3782:3782 \
   -v "$PWD/build/test-pki:/opt/ied-sim/tls:ro" iec61850-ied-sim
 python3 -m unittest discover -s tests -v
-IEC61850D_BIN=build/host-debug/iec61850d python3 -m unittest discover -s tests -v
+IEC61850D_BIN=build/host-debug/iec61850d IEC61850_DEMO_IED_BIN=build/host-debug/iec61850-demo-ied \
+  python3 -m unittest discover -s tests -v
 ```
 
 To test an Android build, push it to a device or emulator and set `IEC61850D_ADB_SERIAL`; see the header of [`tests/test_integration.py`](tests/test_integration.py).

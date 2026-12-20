@@ -54,7 +54,7 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86_64; do
             cmake --preset "android-$abi"
             cmake --build "build/android-$abi"
-            file "build/android-$abi/libiec61850d.so"
+            file "build/android-$abi/libiec61850d.so" "build/android-$abi/libiec61850-demo-ied.so"
           done
 
       - name: Start IED simulator
@@ -83,6 +83,7 @@ jobs:
         timeout-minutes: 10
         env:
           IEC61850D_BIN: ${{ github.workspace }}/build/host-debug/iec61850d
+          IEC61850_DEMO_IED_BIN: ${{ github.workspace }}/build/host-debug/iec61850-demo-ied
           ASAN_OPTIONS: detect_leaks=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: python3 -m unittest discover -s tests -v
@@ -98,7 +99,8 @@ jobs:
             sleep 5
           done
           adb -s "$EMULATOR_SERIAL" push build/android-x86_64/libiec61850d.so /data/local/tmp/iec61850d
-          adb -s "$EMULATOR_SERIAL" shell chmod 755 /data/local/tmp/iec61850d
+          adb -s "$EMULATOR_SERIAL" push build/android-x86_64/libiec61850-demo-ied.so /data/local/tmp/iec61850-demo-ied
+          adb -s "$EMULATOR_SERIAL" shell chmod 755 /data/local/tmp/iec61850d /data/local/tmp/iec61850-demo-ied
           IEC61850D_ADB_SERIAL="$EMULATOR_SERIAL" IEC61850D_BIN=/data/local/tmp/iec61850d \
             python3 -m unittest discover -s tests -v
 
