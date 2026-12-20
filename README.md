@@ -17,6 +17,7 @@ This repo will be made public before the app's first external release. It must o
 | `third_party/` | Submodule: [`thirdparty`](https://github.com/Summitronics/thirdparty) (libIEC61850 1.6.3, Mbed TLS 3.6, cJSON) |
 | `src/` | The daemon (C11), and the demo IED in `src/demo/` |
 | `demo/` | The demo IED's sample substation: [`substation.scd`](demo/substation.scd) and the model generated from it |
+| `docs/` | [Architecture](docs/architecture.md) (process, threads, source files, adding a method) and [building](docs/building.md) in depth |
 | `protocol/` | Protocol 1.0.0: [specification](protocol/README.md) and [OpenRPC / JSON Schema document](protocol/iec61850d.openrpc.json) |
 | `cmake/` | Builds libIEC61850 from a prepared copy of the submodule with the pinned Mbed TLS; derives the build version from git |
 | `VERSION`, `CHANGELOG.md` | Last released version and the change log ([versioning](#versioning-and-releases)) |
@@ -34,7 +35,7 @@ cmake --preset host-debug && cmake --build build/host-debug      # ASan + UBSan
 cmake --preset android-arm64-v8a && cmake --build build/android-arm64-v8a
 ```
 
-The Android presets (`android-arm64-v8a`, `android-armeabi-v7a`, `android-x86_64`, API 29) produce PIE executables named `libiec61850d.so` and `libiec61850-demo-ied.so`. The app ships it in `jniLibs/<abi>/` so the installer extracts it to the native library directory, the one place an app may execute files from, and starts it from there.
+The Android presets (`android-arm64-v8a`, `android-armeabi-v7a`, `android-x86_64`, API 29) produce PIE executables named `libiec61850d.so` and `libiec61850-demo-ied.so`. The app ships it in `jniLibs/<abi>/` so the installer extracts it to the native library directory, the one place an app may execute files from, and starts it from there. [Building](docs/building.md) explains the presets, how libIEC61850 is built and the Android specifics.
 
 ## Running
 
