@@ -1,0 +1,24 @@
+name: Submodules
+description: >-
+  Fetch the submodules. thirdparty is private and is read with a read-only deploy key; its own
+  submodules are public upstream repos.
+inputs:
+  thirdparty-deploy-key:
+    description: Private half of the thirdparty deploy key
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        THIRDPARTY_DEPLOY_KEY: ${{ inputs.thirdparty-deploy-key }}
+      run: |
+        key="$RUNNER_TEMP/thirdparty_key"
+        (umask 077 && printf '%s\n' "$THIRDPARTY_DEPLOY_KEY" > "$key")
+        echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" \
+          > "$RUNNER_TEMP/known_hosts"
+        export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
+        git -c url."git@github.com:Summitronics/".insteadOf=https://github.com/Summitronics/ \
+          submodule update --init --recursive --recommend-shallow
+        rm -f "$key"
+        git submodule status --recursive

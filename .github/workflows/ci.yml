@@ -5,13 +5,17 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call: # release.yml runs the whole pipeline on the tagged commit
+    secrets:
+      THIRDPARTY_DEPLOY_KEY:
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   build-test:
@@ -25,22 +29,12 @@ jobs:
       IEC61850D_TEST_PKI: ${{ github.workspace }}/build/test-pki
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags and history for the build version (cmake/Version.cmake)
 
-      # thirdparty is private; a read-only deploy key on that repo fetches it. Its own
-      # submodules are public upstream repos.
-      - name: Submodules
-        env:
-          THIRDPARTY_DEPLOY_KEY: ${{ secrets.THIRDPARTY_DEPLOY_KEY }}
-        run: |
-          key="$RUNNER_TEMP/thirdparty_key"
-          (umask 077 && printf '%s\n' "$THIRDPARTY_DEPLOY_KEY" > "$key")
-          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" \
-            > "$RUNNER_TEMP/known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
-          git -c url."git@github.com:Summitronics/".insteadOf=https://github.com/Summitronics/ \
-            submodule update --init --recursive --recommend-shallow
-          rm -f "$key"
-          git submodule status --recursive
+      - uses: ./.github/actions/submodules
+        with:
+          thirdparty-deploy-key: ${{ secrets.THIRDPARTY_DEPLOY_KEY }}
 
       - name: Protocol document
         run: python3 -m unittest discover -s tests -p 'test_protocol_doc.py' -v
@@ -81,24 +75,20 @@ jobs:
           docker logs "$SIM_NAME"
 
       - name: Integration tests (host)
+        timeout-minutes: 10
         run: python3 -m unittest discover -s tests -v
 
+      # Any sanitizer report makes the daemon exit non-zero; the failing test prints its stderr.
       - name: Integration tests (host, ASan/UBSan)
+        timeout-minutes: 10
         env:
           IEC61850D_BIN: ${{ github.workspace }}/build/host-debug/iec61850d
-          ASAN_OPTIONS: detect_leaks=1:log_path=${{ runner.temp }}/sanitizer/asan
-          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1:log_path=${{ runner.temp }}/sanitizer/ubsan
-        run: |
-          mkdir -p "$RUNNER_TEMP/sanitizer"
-          status=0
-          python3 -m unittest discover -s tests -v || status=$?
-          if ls "$RUNNER_TEMP"/sanitizer/* > /dev/null 2>&1; then
-            cat "$RUNNER_TEMP"/sanitizer/*
-            status=1
-          fi
-          exit $status
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: python3 -m unittest discover -s tests -v
 
       - name: Integration tests (Android x86_64 emulator)
+        timeout-minutes: 20
         run: |
           emulator -avd pixel_tablet_api36 -port "${EMULATOR_SERIAL#emulator-}" -read-only -no-window -no-audio \
             -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
@@ -112,18 +102,25 @@ jobs:
           IEC61850D_ADB_SERIAL="$EMULATOR_SERIAL" IEC61850D_BIN=/data/local/tmp/iec61850d \
             python3 -m unittest discover -s tests -v
 
+      # adb waits forever for a device that never started, so check that it is attached first.
       - name: Diagnostics
         if: failure()
+        timeout-minutes: 3
         run: |
           docker logs "$SIM_NAME" || true
           docker exec "$SIM_NAME" sh -c 'tail -n 50 /opt/ied-sim/*.log' || true
-          tail -n 50 "$RUNNER_TEMP/emulator.log" || true
-          adb -s "$EMULATOR_SERIAL" logcat -d -s iec61850d || true
+          if adb devices | grep -q "^$EMULATOR_SERIAL"; then
+            tail -n 50 "$RUNNER_TEMP/emulator.log" || true
+            timeout 60 adb -s "$EMULATOR_SERIAL" logcat -d -s iec61850d || true
+          fi
 
       - name: Stop emulator and simulator
         if: always()
+        timeout-minutes: 3
         run: |
-          adb -s "$EMULATOR_SERIAL" emu kill || true
+          if adb devices | grep -q "^$EMULATOR_SERIAL"; then
+            timeout 60 adb -s "$EMULATOR_SERIAL" emu kill || true
+          fi
           docker rm -f "$SIM_NAME" || true
 
       - uses: actions/upload-artifact@v4
