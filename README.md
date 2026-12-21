@@ -51,13 +51,16 @@ See the [protocol specification](protocol/README.md) for the handshake, methods,
 
 ```sh
 build/host/iec61850-demo-ied --port 10102     # prints READY; --bind 0.0.0.0 to reach it from elsewhere
+build/host/iec61850-demo-ied --files /tmp/demo-files   # also serves files from that directory
 ```
 
 | Logical device | Contents |
 | :--- | :--- |
-| `DemoCtrl` | Circuit breaker `XCBR1` operated through `CSWI1.Pos` (select before operate), busbar disconnector `XSWI1` through `CSWI2.Pos` (direct, enhanced security; interlocked: it only moves with the breaker open), lamp test `GGIO1.SPCSO1`. Data set `Positions` with reports `PositionsRCB` and `PositionsBRCB`. |
+| `DemoCtrl` | Circuit breaker `XCBR1` operated through `CSWI1.Pos` (select before operate), busbar disconnector `XSWI1` through `CSWI2.Pos` (direct, enhanced security), lamp test `GGIO1.SPCSO1`. Interlocking: the disconnector only moves with the breaker open, and the breaker waits while the disconnector moves; `CILO1` and `CILO2` publish this as `EnaOpn` and `EnaCls`. Data set `Positions` with reports `PositionsRCB` and `PositionsBRCB`. |
 | `DemoMeas` | `MMXU1`: a varying load around 6.5 MW, frequency, phase currents and voltages. They drop to zero when the breaker or disconnector opens. Data set `Measurements` with an integrity report every 2 s. |
-| `DemoProt` | Definite-time overcurrent `PTOC1`: start above `StrVal` (800 A, writable, FC SP), trip `PTRC1.Tr` after `OpDlTmms` (300 ms), which opens the breaker. Data set `Trips` with report `TripsRCB`. |
+| `DemoProt` | Definite-time overcurrent `PTOC1`: start above `StrVal` (800 A, writable, FC SP), trip `PTRC1.Tr` after `OpDlTmms` (300 ms), which opens the breaker. High-set stage `PTOC2` with its settings in two setting groups (`LLN0.SGCB`): group 1 normal (1500 A, 100 ms), group 2 maintenance (600 A, instantaneous), editable with SGEdit. Data set `Trips` with report `TripsRCB`. |
+
+With `--files DIR`, the demo IED serves `DIR` through the MMS file services: a sample COMTRADE (1999, ASCII) fault record in `COMTRADE/` on first start, a new record after every protection trip, and `LOG/events.log` with switch operations, trips and setting group changes. Clients may also upload and delete files there. Without it, file services are off.
 
 The executable embeds `demo/substation.cfg`. After changing the SCD, run [`demo/gen-config.sh`](demo/gen-config.sh) (needs Java) and commit both files.
 

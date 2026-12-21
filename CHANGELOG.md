@@ -6,7 +6,7 @@ All notable changes to `iec61850d` are documented here. The format follows [Keep
 
 ### Added
 
-- `iec61850-demo-ied`, a simulated 11 kV feeder bay IED built from the sample substation in `demo/substation.scd`: circuit breaker and disconnector controls with an interlock, live measurements, an overcurrent protection that trips the breaker, and reports. It is built for Linux and Android like `iec61850d`.
+- `iec61850-demo-ied`, a simulated 11 kV feeder bay IED built from the sample substation in `demo/substation.scd`: circuit breaker and disconnector controls with interlocking published by `CILO` nodes, live measurements, an overcurrent protection that trips the breaker with a high-set stage in two setting groups, reports, and with `--files` a file service holding COMTRADE fault records and an event log. It is built for Linux and Android like `iec61850d`.
 
 ## [0.1.0] - 2026-12-20
 

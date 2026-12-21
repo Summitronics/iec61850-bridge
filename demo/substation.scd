@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   Sample substation for iec61850-demo-ied: one 11 kV feeder bay with a circuit breaker, a
-  disconnector, measurements and an overcurrent protection. demo/gen-config.sh turns it into
+  disconnector and their interlocking, measurements, and an overcurrent protection whose high-set
+  stage has two setting groups. demo/gen-config.sh turns it into
   substation.cfg, which the executable embeds. Copyright (C) 2026 Summitronics, GPL-3.0-or-later.
 -->
 <SCL xmlns="http://www.iec.ch/61850/2003/SCL" version="2007" revision="B" release="4">
@@ -13,13 +14,16 @@
         <ConductingEquipment name="QA1" type="CBR" desc="Circuit breaker">
           <LNode iedName="Demo" ldInst="Ctrl" lnClass="XCBR" lnInst="1"/>
           <LNode iedName="Demo" ldInst="Ctrl" lnClass="CSWI" lnInst="1"/>
+          <LNode iedName="Demo" ldInst="Ctrl" lnClass="CILO" lnInst="1"/>
         </ConductingEquipment>
         <ConductingEquipment name="QB1" type="DIS" desc="Busbar disconnector">
           <LNode iedName="Demo" ldInst="Ctrl" lnClass="XSWI" lnInst="1"/>
           <LNode iedName="Demo" ldInst="Ctrl" lnClass="CSWI" lnInst="2"/>
+          <LNode iedName="Demo" ldInst="Ctrl" lnClass="CILO" lnInst="2"/>
         </ConductingEquipment>
         <LNode iedName="Demo" ldInst="Meas" lnClass="MMXU" lnInst="1"/>
         <LNode iedName="Demo" ldInst="Prot" lnClass="PTOC" lnInst="1"/>
+        <LNode iedName="Demo" ldInst="Prot" lnClass="PTOC" lnInst="2"/>
         <LNode iedName="Demo" ldInst="Prot" lnClass="PTRC" lnInst="1"/>
       </Bay>
     </VoltageLevel>
@@ -42,12 +46,14 @@
   <IED name="Demo" manufacturer="Summitronics" type="Demo IED" desc="Feeder bay controller and protection">
     <Services>
       <DynAssociation/>
+      <SettingGroups><SGEdit/><ConfSG/></SettingGroups>
       <GetDirectory/>
       <GetDataObjectDefinition/>
       <GetDataSetValue/>
       <DataSetDirectory/>
       <ReadWrite/>
       <GetCBValues/>
+      <FileHandling/>
       <ConfLNs fixPrefix="true" fixLnInst="true"/>
       <ReportSettings cbName="Conf" datSet="Conf" rptID="Dyn" optFields="Dyn" bufTime="Dyn" trgOps="Dyn" intgPd="Dyn" owner="true"/>
     </Services>
@@ -59,6 +65,8 @@
             <DataSet name="Trips" desc="Protection start and trip">
               <FCDA ldInst="Prot" lnClass="PTOC" lnInst="1" doName="Str" fc="ST"/>
               <FCDA ldInst="Prot" lnClass="PTOC" lnInst="1" doName="Op" fc="ST"/>
+              <FCDA ldInst="Prot" lnClass="PTOC" lnInst="2" doName="Str" fc="ST"/>
+              <FCDA ldInst="Prot" lnClass="PTOC" lnInst="2" doName="Op" fc="ST"/>
               <FCDA ldInst="Prot" lnClass="PTRC" lnInst="1" doName="Tr" fc="ST"/>
             </DataSet>
             <ReportControl name="TripsRCB" desc="Protection events" datSet="Trips" rptID="Trips" confRev="1" buffered="false" bufTime="50" intgPd="0">
@@ -75,6 +83,7 @@
               <DAI name="configRev"><Val>1</Val></DAI>
               <DAI name="ldNs"><Val>IEC 61850-7-4:2007B</Val></DAI>
             </DOI>
+            <SettingControl desc="Group 1 normal, group 2 maintenance" numOfSGs="2" actSG="1"/>
           </LN0>
           <LN lnClass="LPHD" lnType="LPHD_Demo" inst="1" prefix="">
             <DOI name="PhyNam"><DAI name="vendor"><Val>Summitronics</Val></DAI><DAI name="model"><Val>Demo IED</Val></DAI></DOI>
@@ -90,6 +99,19 @@
             </DOI>
             <DOI name="OpDlTmms">
               <DAI name="setVal"><Val>300</Val></DAI>
+              <DAI name="d"><Val>Operate delay in ms</Val></DAI>
+            </DOI>
+          </LN>
+          <LN lnClass="PTOC" lnType="PTOC_Demo_Grouped" inst="2" prefix="" desc="Phase overcurrent, high-set stage">
+            <DOI name="Mod"><DAI name="stVal"><Val>on</Val></DAI><DAI name="ctlModel"><Val>status-only</Val></DAI></DOI>
+            <DOI name="Beh"><DAI name="stVal"><Val>on</Val></DAI></DOI>
+            <DOI name="Health"><DAI name="stVal"><Val>ok</Val></DAI></DOI>
+            <DOI name="StrVal">
+              <SDI name="setMag"><DAI name="f"><Val>1500</Val></DAI></SDI>
+              <DAI name="d"><Val>Start value in A</Val></DAI>
+            </DOI>
+            <DOI name="OpDlTmms">
+              <DAI name="setVal"><Val>100</Val></DAI>
               <DAI name="d"><Val>Operate delay in ms</Val></DAI>
             </DOI>
           </LN>
@@ -146,6 +168,16 @@
             <DOI name="Pos">
               <DAI name="ctlModel"><Val>direct-with-enhanced-security</Val></DAI>
             </DOI>
+          </LN>
+          <LN lnClass="CILO" lnType="CILO_Demo" inst="1" prefix="" desc="Circuit breaker interlocking">
+            <DOI name="Mod"><DAI name="stVal"><Val>on</Val></DAI><DAI name="ctlModel"><Val>status-only</Val></DAI></DOI>
+            <DOI name="Beh"><DAI name="stVal"><Val>on</Val></DAI></DOI>
+            <DOI name="Health"><DAI name="stVal"><Val>ok</Val></DAI></DOI>
+          </LN>
+          <LN lnClass="CILO" lnType="CILO_Demo" inst="2" prefix="" desc="Disconnector interlocking">
+            <DOI name="Mod"><DAI name="stVal"><Val>on</Val></DAI><DAI name="ctlModel"><Val>status-only</Val></DAI></DOI>
+            <DOI name="Beh"><DAI name="stVal"><Val>on</Val></DAI></DOI>
+            <DOI name="Health"><DAI name="stVal"><Val>ok</Val></DAI></DOI>
           </LN>
           <LN lnClass="XCBR" lnType="XCBR_Demo" inst="1" prefix="" desc="Circuit breaker">
             <DOI name="Mod"><DAI name="stVal"><Val>on</Val></DAI><DAI name="ctlModel"><Val>status-only</Val></DAI></DOI>
@@ -225,6 +257,15 @@
       <DO name="StrVal" type="ASG_Setting"/>
       <DO name="OpDlTmms" type="ING_Setting"/>
     </LNodeType>
+    <LNodeType id="PTOC_Demo_Grouped" lnClass="PTOC">
+      <DO name="Mod" type="ENC_Mod"/>
+      <DO name="Beh" type="ENS_Beh"/>
+      <DO name="Health" type="ENS_Health"/>
+      <DO name="Str" type="ACD_Start"/>
+      <DO name="Op" type="ACT_Trip"/>
+      <DO name="StrVal" type="ASG_Grouped"/>
+      <DO name="OpDlTmms" type="ING_Grouped"/>
+    </LNodeType>
     <LNodeType id="PTRC_Demo" lnClass="PTRC">
       <DO name="Mod" type="ENC_Mod"/>
       <DO name="Beh" type="ENS_Beh"/>
@@ -242,6 +283,13 @@
       <DO name="Beh" type="ENS_Beh"/>
       <DO name="Health" type="ENS_Health"/>
       <DO name="Pos" type="DPC_Direct"/>
+    </LNodeType>
+    <LNodeType id="CILO_Demo" lnClass="CILO">
+      <DO name="Mod" type="ENC_Mod"/>
+      <DO name="Beh" type="ENS_Beh"/>
+      <DO name="Health" type="ENS_Health"/>
+      <DO name="EnaOpn" type="SPS_Status"/>
+      <DO name="EnaCls" type="SPS_Status"/>
     </LNodeType>
     <LNodeType id="XCBR_Demo" lnClass="XCBR">
       <DO name="Mod" type="ENC_Mod"/>
@@ -334,6 +382,15 @@
     </DOType>
     <DOType id="ING_Setting" cdc="ING">
       <DA name="setVal" bType="INT32" fc="SP" dchg="true"/>
+      <DA name="d" bType="VisString255" fc="DC"/>
+    </DOType>
+    <!-- Settings in setting groups. libIEC61850 derives the SG attributes from SE ones. -->
+    <DOType id="ASG_Grouped" cdc="ASG">
+      <DA name="setMag" bType="Struct" type="AnalogueValue_Float" fc="SE" dchg="true"/>
+      <DA name="d" bType="VisString255" fc="DC"/>
+    </DOType>
+    <DOType id="ING_Grouped" cdc="ING">
+      <DA name="setVal" bType="INT32" fc="SE" dchg="true"/>
       <DA name="d" bType="VisString255" fc="DC"/>
     </DOType>
     <DOType id="MV_Float" cdc="MV">

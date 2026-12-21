@@ -20,14 +20,18 @@
 #include <hal_thread.h>
 #include <hal_time.h>
 
+#include <dirent.h>
 #include <errno.h>
 #include <math.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define TICK_MS 200
@@ -36,6 +40,10 @@
 #define TRIP_HOLD_MS 2000
 #define TRIP_TRAVEL_MS 60
 #define NOMINAL_PHASE_VOLTAGE 6351.0f /* 11 kV / sqrt(3) */
+#define SAMPLE_RATE 1000              /* COMTRADE samples per second, 20 per 50 Hz cycle */
+#define RECORD_PRE_MS 100
+#define RECORD_POST_MS 100
+#define EVENT_LOG_MAX 65536
 
 static volatile sig_atomic_t g_stop;
 
@@ -48,13 +56,16 @@ static void on_signal(int sig)
 static void usage(FILE* out)
 {
     fprintf(out,
-            "Usage: iec61850-demo-ied [--port N] [--bind ADDRESS] [--verbose]\n"
+            "Usage: iec61850-demo-ied [--port N] [--bind ADDRESS] [--files DIR] [--verbose]\n"
             "       iec61850-demo-ied --version\n"
             "\n"
             "Serves a simulated 11 kV feeder bay (IED 'Demo') over MMS, by default on 127.0.0.1\n"
             "port 10102. It runs until SIGINT or SIGTERM, or until stdin closes, so a parent\n"
             "process can keep stdin open as a lifeline. 'READY' is printed on stdout once the\n"
-            "server accepts connections.\n");
+            "server accepts connections.\n"
+            "\n"
+            "--files DIR serves DIR through the MMS file services: a COMTRADE fault record in\n"
+            "COMTRADE/, a new one after every protection trip, and an event log in LOG/.\n");
 }
 
 static DataAttribute* attr(IedModel* model, const char* ref)
@@ -102,6 +113,24 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static Switch g_breaker = { .name = "breaker", .travel_ms = BREAKER_TRAVEL_MS, .closed = true };
 static Switch g_disconnector = { .name = "disconnector", .travel_ms = DISCONNECTOR_TRAVEL_MS, .closed = true };
 static bool g_verbose;
+static const char* g_files; /* the file service directory, with a trailing '/', or NULL */
+static pthread_mutex_t g_log_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* The high-set stage's settings per setting group: group 1 normal, group 2 maintenance. */
+typedef struct {
+    float start;
+    int32_t delay_ms;
+} StageSettings;
+
+typedef struct {
+    DataAttribute* start;
+    DataAttribute* delay;
+    DataAttribute* start_edit;
+    DataAttribute* delay_edit;
+    StageSettings groups[2];
+} GroupedStage;
+
+static GroupedStage g_high_set = { .groups = { { 1500.0f, 100 }, { 600.0f, 0 } } };
 
 static void log_debug(const char* fmt, const char* arg)
 {
@@ -110,6 +139,159 @@ static void log_debug(const char* fmt, const char* arg)
         fprintf(stderr, fmt, arg);
         fputc('\n', stderr);
     }
+}
+
+/* "2026-12-20T09:41:07.312Z" */
+static void format_time(char* out, size_t size, uint64_t ms, bool compact)
+{
+    time_t secs = (time_t)(ms / 1000);
+    struct tm tm;
+    gmtime_r(&secs, &tm);
+    if (compact)
+        strftime(out, size, "%Y%m%d_%H%M%S", &tm);
+    else {
+        char date[32];
+        strftime(date, sizeof(date), "%Y-%m-%dT%H:%M:%S", &tm);
+        snprintf(out, size, "%s.%03dZ", date, (int)(ms % 1000));
+    }
+}
+
+/* Appends a line to LOG/events.log, starting it again past EVENT_LOG_MAX bytes. */
+static void log_event(const char* fmt, ...)
+{
+    if (!g_files)
+        return;
+    char path[512], line[256], when[40];
+    format_time(when, sizeof(when), Hal_getTimeInMs(), false);
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(line, sizeof(line), fmt, args);
+    va_end(args);
+    snprintf(path, sizeof(path), "%sLOG/events.log", g_files);
+    pthread_mutex_lock(&g_log_lock);
+    struct stat st;
+    FILE* f = fopen(path, stat(path, &st) == 0 && st.st_size > EVENT_LOG_MAX ? "w" : "a");
+    if (f) {
+        fprintf(f, "%s %s\n", when, line);
+        fclose(f);
+    }
+    pthread_mutex_unlock(&g_log_lock);
+}
+
+/* RMS currents and voltages of the three phases. */
+typedef struct {
+    float a[3];
+    float v[3];
+} Phasors;
+
+/*
+ * Writes an ASCII COMTRADE (IEEE C37.111-1999) record to COMTRADE/: RECORD_PRE_MS of [pre],
+ * [fault_ms] of [fault] from the trigger, then the breaker open with no current.
+ */
+static void write_record(uint64_t trigger_ms, Phasors pre, Phasors fault, int fault_ms)
+{
+    if (!g_files)
+        return;
+    char base[512], path[600], name[32], first[40], trigger[40];
+    format_time(name, sizeof(name), trigger_ms, true);
+    snprintf(base, sizeof(base), "%sCOMTRADE/DemoProt_%s", g_files, name);
+    static const char* ids[] = { "IA", "IB", "IC", "UA", "UB", "UC" };
+    static const char* phases[] = { "A", "B", "C" };
+    const float scale[] = { 0.2f, 1.0f }; /* A and V per count, for up to 6.5 kA and 32 kV peak */
+    int samples = (RECORD_PRE_MS + fault_ms + RECORD_POST_MS) * SAMPLE_RATE / 1000;
+
+    snprintf(path, sizeof(path), "%s.cfg", base);
+    FILE* f = fopen(path, "w");
+    if (!f)
+        return;
+    fprintf(f, "Demo,DemoProt,1999\r\n6,6A,0D\r\n");
+    for (int ch = 0; ch < 6; ch++)
+        fprintf(f, "%d,%s,%s,Feeder 1,%s,%g,0,0,-32767,32767,1,1,P\r\n", ch + 1, ids[ch], phases[ch % 3],
+                ch < 3 ? "A" : "V", scale[ch / 3]);
+    time_t secs = (time_t)((trigger_ms - RECORD_PRE_MS) / 1000);
+    struct tm tm;
+    gmtime_r(&secs, &tm);
+    strftime(first, sizeof(first), "%d/%m/%Y,%H:%M:%S", &tm);
+    secs = (time_t)(trigger_ms / 1000);
+    gmtime_r(&secs, &tm);
+    strftime(trigger, sizeof(trigger), "%d/%m/%Y,%H:%M:%S", &tm);
+    fprintf(f, "50\r\n1\r\n%d,%d\r\n%s.%06d\r\n%s.%06d\r\nASCII\r\n1\r\n", SAMPLE_RATE, samples, first,
+            (int)((trigger_ms - RECORD_PRE_MS) % 1000) * 1000, trigger, (int)(trigger_ms % 1000) * 1000);
+    fclose(f);
+
+    snprintf(path, sizeof(path), "%s.dat", base);
+    f = fopen(path, "w");
+    if (!f)
+        return;
+    for (int n = 0; n < samples; n++) {
+        int ms = n * 1000 / SAMPLE_RATE - RECORD_PRE_MS;
+        const Phasors* p = ms < 0 ? &pre : &fault;
+        bool open = ms >= fault_ms;
+        fprintf(f, "%d,%d", n + 1, n * 1000000 / SAMPLE_RATE);
+        for (int ch = 0; ch < 6; ch++) {
+            int phase = ch % 3;
+            double angle = 2.0 * M_PI * 50.0 * n / SAMPLE_RATE - phase * 2.0 * M_PI / 3.0;
+            double rms = ch < 3 ? (open ? 0.0 : p->a[phase]) : (open ? pre.v[phase] : p->v[phase]);
+            /* Currents lag the voltages by about 20 degrees at the demo's power factor. */
+            double value = M_SQRT2 * rms * sin(angle - (ch < 3 ? 0.35 : 0.0));
+            fprintf(f, ",%d", (int)lround(value / scale[ch / 3]));
+        }
+        fprintf(f, "\r\n");
+    }
+    fclose(f);
+    log_debug("wrote the COMTRADE record %s", base);
+}
+
+static bool has_records(void)
+{
+    char path[512];
+    snprintf(path, sizeof(path), "%sCOMTRADE", g_files);
+    DIR* dir = opendir(path);
+    if (!dir)
+        return false;
+    struct dirent* e;
+    bool found = false;
+    while (!found && (e = readdir(dir)))
+        found = strstr(e->d_name, ".cfg") != NULL;
+    closedir(dir);
+    return found;
+}
+
+static void load_active_group(uint8_t group)
+{
+    StageSettings* s = &g_high_set.groups[group - 1];
+    IedServer_updateFloatAttributeValue(g_server, g_high_set.start, s->start);
+    IedServer_updateInt32AttributeValue(g_server, g_high_set.delay, s->delay_ms);
+}
+
+static bool on_active_group(void* parameter, SettingGroupControlBlock* sgcb, uint8_t group, ClientConnection connection)
+{
+    (void)parameter, (void)sgcb, (void)connection;
+    load_active_group(group);
+    log_event("setting group %d active", group);
+    return true;
+}
+
+static bool on_edit_group(void* parameter, SettingGroupControlBlock* sgcb, uint8_t group, ClientConnection connection)
+{
+    (void)parameter, (void)sgcb, (void)connection;
+    if (group == 0)
+        return true;
+    StageSettings* s = &g_high_set.groups[group - 1];
+    IedServer_updateFloatAttributeValue(g_server, g_high_set.start_edit, s->start);
+    IedServer_updateInt32AttributeValue(g_server, g_high_set.delay_edit, s->delay_ms);
+    return true;
+}
+
+static void on_confirm_group(void* parameter, SettingGroupControlBlock* sgcb, uint8_t group)
+{
+    (void)parameter;
+    StageSettings* s = &g_high_set.groups[group - 1];
+    s->start = MmsValue_toFloat(g_high_set.start_edit->mmsValue);
+    s->delay_ms = MmsValue_toInt32(g_high_set.delay_edit->mmsValue);
+    if (IedServer_getActiveSettingGroup(g_server, sgcb) == group)
+        load_active_group(group);
+    log_event("setting group %d changed: high-set start %.0f A, delay %d ms", group, s->start, (int)s->delay_ms);
 }
 
 static Dbpos dbpos(bool closed)
@@ -153,8 +335,9 @@ static CheckHandlerResult check_switch(ControlAction action, void* parameter, Mm
         ControlAction_setAddCause(action, ADD_CAUSE_COMMAND_ALREADY_IN_EXECUTION), result = CONTROL_TEMPORARILY_UNAVAILABLE;
     else if (sw->closed == closed)
         ControlAction_setAddCause(action, ADD_CAUSE_POSITION_REACHED), result = CONTROL_OBJECT_ACCESS_DENIED;
-    /* The disconnector must never break load current, so it only moves with the breaker open. */
-    else if (sw == &g_disconnector && (g_breaker.closed || g_breaker.moving))
+    /* The disconnector must never break load current, so it only moves with the breaker open;
+     * the breaker waits while the disconnector moves. CILO1 and CILO2 publish the same rules. */
+    else if (sw == &g_disconnector ? (g_breaker.closed || g_breaker.moving) : g_disconnector.moving)
         ControlAction_setAddCause(action, ADD_CAUSE_BLOCKED_BY_INTERLOCKING), result = CONTROL_OBJECT_ACCESS_DENIED;
     pthread_mutex_unlock(&g_lock);
     if (result != CONTROL_ACCEPTED)
@@ -224,6 +407,14 @@ static MmsDataAccessError write_operate_delay(DataAttribute* da, MmsValue* value
     return (ms >= 0 && ms <= 10000) ? DATA_ACCESS_ERROR_SUCCESS : DATA_ACCESS_ERROR_OBJECT_VALUE_INVALID;
 }
 
+static MmsDataAccessError write_high_set_start(DataAttribute* da, MmsValue* value, ClientConnection connection,
+                                               void* parameter)
+{
+    (void)da, (void)connection, (void)parameter;
+    float f = MmsValue_toFloat(value);
+    return (f >= 50.0f && f <= 10000.0f) ? DATA_ACCESS_ERROR_SUCCESS : DATA_ACCESS_ERROR_OBJECT_VALUE_INVALID;
+}
+
 static void update_measurement(Measurement* m, float value, uint64_t now)
 {
     IedServer_updateFloatAttributeValue(g_server, m->mag, value);
@@ -239,6 +430,49 @@ static Measurement measurement(IedModel* model, const char* object_ref, const ch
     snprintf(ref, sizeof(ref), "%s.t", object_ref);
     m.t = attr(model, ref);
     return m;
+}
+
+/* A definite-time overcurrent stage and its start and operate outputs. */
+typedef struct {
+    const char* name;
+    DataAttribute* start;
+    DataAttribute* delay;
+    DataAttribute* str_general;
+    DataAttribute* str_dir;
+    DataAttribute* str_t;
+    DataAttribute* op_general;
+    DataAttribute* op_t;
+    bool started;
+    bool operated;
+    uint64_t since;
+    uint64_t dropout_since;
+} Stage;
+
+static Stage stage(IedModel* model, const char* ln, DataAttribute* start, DataAttribute* delay)
+{
+    char ref[64];
+    Stage st = { .name = ln + strlen("DemoProt/"), .start = start, .delay = delay };
+    snprintf(ref, sizeof(ref), "%s.Str.general", ln);
+    st.str_general = attr(model, ref);
+    snprintf(ref, sizeof(ref), "%s.Str.dirGeneral", ln);
+    st.str_dir = attr(model, ref);
+    snprintf(ref, sizeof(ref), "%s.Str.t", ln);
+    st.str_t = attr(model, ref);
+    snprintf(ref, sizeof(ref), "%s.Op.general", ln);
+    st.op_general = attr(model, ref);
+    snprintf(ref, sizeof(ref), "%s.Op.t", ln);
+    st.op_t = attr(model, ref);
+    return st;
+}
+
+/* Updates a stage's outputs; the caller holds the data model lock. */
+static void publish_stage(Stage* st, bool started, bool operated, uint64_t now)
+{
+    IedServer_updateBooleanAttributeValue(g_server, st->str_general, started);
+    IedServer_updateInt32AttributeValue(g_server, st->str_dir, started ? 1 : 0);
+    IedServer_updateUTCTimeAttributeValue(g_server, st->str_t, now);
+    IedServer_updateBooleanAttributeValue(g_server, st->op_general, operated);
+    IedServer_updateUTCTimeAttributeValue(g_server, st->op_t, now);
 }
 
 static IedModel* load_model(void)
@@ -274,6 +508,8 @@ int main(int argc, char** argv)
             port = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--bind") && i + 1 < argc)
             bind = argv[++i];
+        else if (!strcmp(argv[i], "--files") && i + 1 < argc)
+            g_files = argv[++i];
         else if (!strcmp(argv[i], "--verbose"))
             g_verbose = true;
         else if (!strcmp(argv[i], "--version")) {
@@ -294,6 +530,21 @@ int main(int argc, char** argv)
         return 2;
     }
 
+    char files[512];
+    if (g_files) {
+        snprintf(files, sizeof(files), "%s%s", g_files, g_files[strlen(g_files) - 1] == '/' ? "" : "/");
+        g_files = files;
+        static const char* dirs[] = { "", "COMTRADE", "LOG" };
+        for (int i = 0; i < 3; i++) {
+            char dir[600];
+            snprintf(dir, sizeof(dir), "%s%s", g_files, dirs[i]);
+            if (mkdir(dir, 0700) != 0 && errno != EEXIST) {
+                fprintf(stderr, "iec61850-demo-ied: cannot create %s: %s\n", dir, strerror(errno));
+                return 1;
+            }
+        }
+    }
+
     IedModel* model = load_model();
     if (!model) {
         fprintf(stderr, "iec61850-demo-ied: the embedded model does not parse\n");
@@ -302,6 +553,10 @@ int main(int argc, char** argv)
 
     IedServerConfig config = IedServerConfig_create();
     IedServerConfig_setEdition(config, IEC_61850_EDITION_2);
+    IedServerConfig_enableFileService(config, g_files != NULL);
+    if (g_files)
+        IedServerConfig_setFileServiceBasePath(config, g_files);
+    IedServerConfig_enableEditSG(config, true);
     g_server = IedServer_createWithConfig(model, NULL, config);
     IedServerConfig_destroy(config);
     IedServer_setServerIdentity(g_server, "Summitronics", "Demo IED", IEC61850D_VERSION);
@@ -341,11 +596,38 @@ int main(int argc, char** argv)
     IedServer_handleWriteAccess(g_server, start_value, write_start_value, NULL);
     IedServer_handleWriteAccess(g_server, operate_delay, write_operate_delay, NULL);
 
-    DataAttribute* str_general = attr(model, "DemoProt/PTOC1.Str.general");
-    DataAttribute* str_dir = attr(model, "DemoProt/PTOC1.Str.dirGeneral");
-    DataAttribute* str_t = attr(model, "DemoProt/PTOC1.Str.t");
-    DataAttribute* op_general = attr(model, "DemoProt/PTOC1.Op.general");
-    DataAttribute* op_t = attr(model, "DemoProt/PTOC1.Op.t");
+    g_high_set.start = attr(model, "DemoProt/PTOC2.StrVal.setMag.f");
+    g_high_set.delay = attr(model, "DemoProt/PTOC2.OpDlTmms.setVal");
+    g_high_set.start_edit = (DataAttribute*)ModelNode_getChild(
+        ModelNode_getChildWithFc((ModelNode*)object(model, "DemoProt/PTOC2.StrVal"), "setMag", IEC61850_FC_SE), "f");
+    g_high_set.delay_edit = (DataAttribute*)ModelNode_getChildWithFc(
+        (ModelNode*)object(model, "DemoProt/PTOC2.OpDlTmms"), "setVal", IEC61850_FC_SE);
+    if (!g_high_set.start_edit || !g_high_set.delay_edit) {
+        fprintf(stderr, "iec61850-demo-ied: the high-set stage has no SE settings\n");
+        return 1;
+    }
+    IedServer_handleWriteAccess(g_server, g_high_set.start_edit, write_high_set_start, NULL);
+    IedServer_handleWriteAccess(g_server, g_high_set.delay_edit, write_operate_delay, NULL);
+    SettingGroupControlBlock* sgcb =
+        LogicalDevice_getSettingGroupControlBlock((LogicalDevice*)IedModel_getModelNodeByObjectReference(model, "DemoProt"));
+    IedServer_setActiveSettingGroupChangedHandler(g_server, sgcb, on_active_group, NULL);
+    IedServer_setEditSettingGroupChangedHandler(g_server, sgcb, on_edit_group, NULL);
+    IedServer_setEditSettingGroupConfirmationHandler(g_server, sgcb, on_confirm_group, NULL);
+
+    /* The definite-time stages: PTOC1 with its SP settings, PTOC2 high-set in setting groups. */
+    Stage stages[] = {
+        stage(model, "DemoProt/PTOC1", start_value, operate_delay),
+        stage(model, "DemoProt/PTOC2", g_high_set.start, g_high_set.delay),
+    };
+    DataAttribute* ena[2][2] = {
+        { attr(model, "DemoCtrl/CILO1.EnaOpn.stVal"), attr(model, "DemoCtrl/CILO1.EnaCls.stVal") },
+        { attr(model, "DemoCtrl/CILO2.EnaOpn.stVal"), attr(model, "DemoCtrl/CILO2.EnaCls.stVal") },
+    };
+    DataAttribute* ena_t[2][2] = {
+        { attr(model, "DemoCtrl/CILO1.EnaOpn.t"), attr(model, "DemoCtrl/CILO1.EnaCls.t") },
+        { attr(model, "DemoCtrl/CILO2.EnaOpn.t"), attr(model, "DemoCtrl/CILO2.EnaCls.t") },
+    };
+    int enabled[2] = { -1, -1 };
     DataAttribute* tr_general = attr(model, "DemoProt/PTRC1.Tr.general");
     DataAttribute* tr_t = attr(model, "DemoProt/PTRC1.Tr.t");
 
@@ -369,10 +651,21 @@ int main(int argc, char** argv)
         publish_switch(switches[i], DBPOS_ON, 0, now);
     IedServer_updateUTCTimeAttributeValue(g_server, lamp.t, now);
     IedServer_updateUTCTimeAttributeValue(g_server, lamp.ind_t, now);
-    IedServer_updateUTCTimeAttributeValue(g_server, str_t, now);
-    IedServer_updateUTCTimeAttributeValue(g_server, op_t, now);
+    for (int i = 0; i < 2; i++) {
+        IedServer_updateUTCTimeAttributeValue(g_server, stages[i].str_t, now);
+        IedServer_updateUTCTimeAttributeValue(g_server, stages[i].op_t, now);
+    }
     IedServer_updateUTCTimeAttributeValue(g_server, tr_t, now);
+    load_active_group(IedServer_getActiveSettingGroup(g_server, sgcb));
     IedServer_unlockDataModel(g_server);
+
+    if (g_files && !has_records()) {
+        /* A phase A to earth fault cleared by the high-set stage, so there is a record to download. */
+        Phasors pre = { { 380, 384, 376 }, { NOMINAL_PHASE_VOLTAGE, NOMINAL_PHASE_VOLTAGE, NOMINAL_PHASE_VOLTAGE } };
+        Phasors fault = { { 2400, 390, 372 }, { 0.3f * NOMINAL_PHASE_VOLTAGE, 1.05f * NOMINAL_PHASE_VOLTAGE, 1.04f * NOMINAL_PHASE_VOLTAGE } };
+        write_record(now - 60000, pre, fault, 100 + TRIP_TRAVEL_MS);
+    }
+    log_event("demo IED started, setting group %d active", IedServer_getActiveSettingGroup(g_server, sgcb));
 
     IedServer_start(g_server, port);
     if (!IedServer_isRunning(g_server)) {
@@ -389,8 +682,7 @@ int main(int argc, char** argv)
     sigaction(SIGINT, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
     const uint64_t started = now;
-    uint64_t pickup_since = 0, dropout_since = 0;
-    bool started_flag = false, tripped = false, ready = false;
+    bool tripped = false, ready = false;
     while (!g_stop && !stdin_closed()) {
         if (ready)
             Thread_sleep(TICK_MS);
@@ -421,6 +713,8 @@ int main(int argc, char** argv)
         }
         bool energized = g_breaker.closed && !g_breaker.moving && g_disconnector.closed;
         bool busbar = g_disconnector.closed && !g_disconnector.moving;
+        /* Interlocking: what check_switch enforces, published by CILO1 and CILO2. */
+        bool allowed[2] = { !g_disconnector.moving, !g_breaker.closed && !g_breaker.moving };
         pthread_mutex_unlock(&g_lock);
 
         /* A daily-looking load curve around 6.5 MW with a little noise. */
@@ -448,42 +742,62 @@ int main(int argc, char** argv)
             update_measurement(&volts[i], v[i], now);
         }
 
-        /* Definite-time overcurrent: start above StrVal, trip after OpDlTmms, reset after a hold time. */
-        float pickup = IedServer_getFloatAttributeValue(g_server, start_value);
-        int32_t delay = IedServer_getInt32AttributeValue(g_server, operate_delay);
-        if (max_a > pickup) {
-            dropout_since = 0;
-            if (!started_flag) {
-                started_flag = true;
-                pickup_since = now;
-                IedServer_updateBooleanAttributeValue(g_server, str_general, true);
-                IedServer_updateInt32AttributeValue(g_server, str_dir, 1);
-                IedServer_updateUTCTimeAttributeValue(g_server, str_t, now);
-            }
-            if (!tripped && now - pickup_since >= (uint64_t)delay) {
-                tripped = true;
-                IedServer_updateBooleanAttributeValue(g_server, op_general, true);
-                IedServer_updateUTCTimeAttributeValue(g_server, op_t, now);
-                IedServer_updateBooleanAttributeValue(g_server, tr_general, true);
-                IedServer_updateUTCTimeAttributeValue(g_server, tr_t, now);
-                log_debug("%s", "overcurrent trip");
+        for (int i = 0; i < 2; i++) {
+            if (enabled[i] == allowed[i])
+                continue;
+            enabled[i] = allowed[i];
+            for (int j = 0; j < 2; j++) {
+                IedServer_updateBooleanAttributeValue(g_server, ena[i][j], allowed[i]);
+                IedServer_updateUTCTimeAttributeValue(g_server, ena_t[i][j], now);
             }
         }
-        else if (started_flag || tripped) {
-            if (!dropout_since)
-                dropout_since = now;
-            if (!tripped || now - dropout_since >= TRIP_HOLD_MS) {
-                started_flag = tripped = false;
-                IedServer_updateBooleanAttributeValue(g_server, str_general, false);
-                IedServer_updateInt32AttributeValue(g_server, str_dir, 0);
-                IedServer_updateUTCTimeAttributeValue(g_server, str_t, now);
-                IedServer_updateBooleanAttributeValue(g_server, op_general, false);
-                IedServer_updateUTCTimeAttributeValue(g_server, op_t, now);
-                IedServer_updateBooleanAttributeValue(g_server, tr_general, false);
-                IedServer_updateUTCTimeAttributeValue(g_server, tr_t, now);
+
+        /* Definite-time overcurrent: start above StrVal, operate after OpDlTmms, reset after a hold time. */
+        Stage* operated = NULL;
+        bool any_operated = false;
+        for (int i = 0; i < 2; i++) {
+            Stage* st = &stages[i];
+            float pickup = IedServer_getFloatAttributeValue(g_server, st->start);
+            int32_t delay = IedServer_getInt32AttributeValue(g_server, st->delay);
+            if (max_a > pickup) {
+                st->dropout_since = 0;
+                if (!st->started) {
+                    st->started = true;
+                    st->since = now;
+                    publish_stage(st, true, false, now);
+                }
+                if (!st->operated && now - st->since >= (uint64_t)delay) {
+                    st->operated = true;
+                    publish_stage(st, true, true, now);
+                    operated = st;
+                }
             }
+            else if (st->started || st->operated) {
+                if (!st->dropout_since)
+                    st->dropout_since = now;
+                if (!st->operated || now - st->dropout_since >= TRIP_HOLD_MS) {
+                    st->started = st->operated = false;
+                    publish_stage(st, false, false, now);
+                }
+            }
+            any_operated |= st->operated;
+        }
+        if (any_operated != tripped) {
+            tripped = any_operated;
+            IedServer_updateBooleanAttributeValue(g_server, tr_general, tripped);
+            IedServer_updateUTCTimeAttributeValue(g_server, tr_t, now);
         }
         IedServer_unlockDataModel(g_server);
+
+        static const char* positions_text[] = { "intermediate", "open", "closed", "bad" };
+        for (int i = 0; i < 2; i++)
+            if (changed[i] && positions[i] != DBPOS_INTERMEDIATE_STATE)
+                log_event("%s %s", switches[i]->name, positions_text[positions[i]]);
+        if (operated) {
+            log_event("%s operated at %.0f A, breaker tripped", operated->name, max_a);
+            Phasors p = { { a[0], a[1], a[2] }, { v[0], v[1], v[2] } };
+            write_record(operated->since, p, p, (int)(now - operated->since) + TRIP_TRAVEL_MS);
+        }
 
         /* Clients only see simulated values. */
         if (!ready) {

@@ -7,7 +7,9 @@ Environment:
                          run there and talk over its loopback, as in the app
 """
 
+import base64
 import os
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -63,8 +65,10 @@ class DemoIed:
 
 
 class DemoIedTests(unittest.TestCase):
+    ARGS = ()
+
     def setUp(self):
-        self.ied = DemoIed()
+        self.ied = DemoIed(*self.ARGS)
         self.daemon = Daemon(DAEMON)
         self.client = self.daemon.connect()
         r = self.call("associate", host="127.0.0.1", port=self.ied.port)
@@ -143,6 +147,47 @@ class DemoIedTests(unittest.TestCase):
         self.wait_for("DemoCtrl/XCBR1.Pos.stVal", "ST", OFF)
         self.wait_for("DemoProt/PTRC1.Tr.general", "ST", False)
 
+    def test_interlocking_nodes(self):
+        self.assertEqual(self.read("DemoCtrl/CILO1.EnaOpn.stVal", "ST"), True)
+        self.assertEqual(self.read("DemoCtrl/CILO2.EnaOpn.stVal", "ST"), False)
+        self.assertEqual(self.read("DemoCtrl/CILO2.EnaCls.stVal", "ST"), False)
+        self.call("select", association=self.aid, object="DemoCtrl/CSWI1.Pos")
+        self.operate("DemoCtrl/CSWI1.Pos", False)
+        self.wait_for("DemoCtrl/CILO2.EnaOpn.stVal", "ST", True)
+        self.operate("DemoCtrl/CSWI2.Pos", False)
+        self.wait_for("DemoCtrl/CILO1.EnaCls.stVal", "ST", False, timeout=1.5)
+        # A refused select with normal security is a failed read of SBO, so it carries no cause.
+        with self.assertRaises(RpcError):
+            self.call("select", association=self.aid, object="DemoCtrl/CSWI1.Pos")
+        self.wait_for("DemoCtrl/CILO1.EnaCls.stVal", "ST", True)
+
+    def test_setting_groups(self):
+        sgcb, start = "DemoProt/LLN0.SGCB", "DemoProt/PTOC2.StrVal.setMag.f"
+        sg = self.call("getSGCBValues", association=self.aid, sgcb=sgcb)
+        self.assertEqual((sg["numOfSG"], sg["actSG"]), (2, 1))
+        self.assertEqual(self.read(start, "SG"), 1500)
+        self.call("selectActiveSG", association=self.aid, sgcb=sgcb, settingGroup=2)
+        self.assertEqual(self.read(start, "SG"), 600)
+        self.assertEqual(self.read("DemoProt/PTOC2.OpDlTmms.setVal", "SG"), 0)
+
+        self.call("selectEditSG", association=self.aid, sgcb=sgcb, settingGroup=1)
+        self.assertEqual(self.call("getEditSGValue", association=self.aid, items=[{"reference": start}])
+                         ["results"][0]["value"]["value"], 1500)
+        r = self.call("setEditSGValue", association=self.aid,
+                      items=[{"reference": start, "value": {"type": "float", "value": 20}}])
+        self.assertIn("error", r["results"][0])
+        r = self.call("setEditSGValue", association=self.aid,
+                      items=[{"reference": start, "value": {"type": "float", "value": 1400}}])
+        self.assertEqual(r["results"], [{}])
+        self.call("confirmEditSGValues", association=self.aid, sgcb=sgcb)
+        self.assertEqual(self.read(start, "SG"), 600)
+        self.call("selectActiveSG", association=self.aid, sgcb=sgcb, settingGroup=1)
+        self.assertEqual(self.read(start, "SG"), 1400)
+
+    def test_no_file_service_without_a_directory(self):
+        with self.assertRaises(RpcError):
+            self.call("getFileDirectory", association=self.aid)
+
     def test_position_report(self):
         rcb = "DemoCtrl/LLN0.PositionsRCB01"
         self.call("setURCBValues", association=self.aid, rcb=rcb, values={
@@ -153,6 +198,58 @@ class DemoIedTests(unittest.TestCase):
             "report", timeout=10, predicate=lambda n: any("dataChange" in v.get("reasons", ()) for v in n["values"]))
         changed = [v for v in n["values"] if "dataChange" in v.get("reasons", ())]
         self.assertEqual(changed[0]["reference"], "DemoCtrl/XCBR1.Pos")
+
+
+class DemoIedFileTests(DemoIedTests):
+    """The demo IED with --files: the tests above still pass, and these use the file service."""
+
+    def setUp(self):
+        if ADB_SERIAL:
+            self.files = "/data/local/tmp/iec61850-demo-files"
+            subprocess.run([ADB, "-s", ADB_SERIAL, "shell", "rm", "-rf", self.files], check=True)
+        else:
+            self.files = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, self.files)
+        self.ARGS = ("--files", self.files)
+        super().setUp()
+
+    def names(self, directory):
+        return [e["name"] for e in self.call("getFileDirectory", association=self.aid, directory=directory)["entries"]]
+
+    def get(self, name):
+        return base64.b64decode(self.call("getFile", association=self.aid, file=name)["data"])
+
+    def test_no_file_service_without_a_directory(self):
+        self.assertIn("events.log", " ".join(self.names("LOG")))
+
+    def test_sample_record(self):
+        names = self.names("COMTRADE")
+        cfg = next(n for n in names if n.endswith(".cfg"))
+        self.assertIn(cfg[:-4] + ".dat", names)
+        lines = self.get(cfg if "/" in cfg else "COMTRADE/" + cfg).decode().splitlines()
+        self.assertEqual(lines[0], "Demo,DemoProt,1999")
+        self.assertEqual(lines[1], "6,6A,0D")
+        self.assertEqual(lines[-2:], ["ASCII", "1"])
+
+    def test_trip_writes_a_record_and_logs_it(self):
+        before = len(self.names("COMTRADE"))
+        self.call("setDataValues", association=self.aid, items=[
+            {"reference": "DemoProt/PTOC1.StrVal.setMag.f", "fc": "SP", "value": {"type": "float", "value": 100}}])
+        self.wait_for("DemoCtrl/XCBR1.Pos.stVal", "ST", OFF)
+        deadline = time.monotonic() + 5
+        while len(self.names("COMTRADE")) < before + 2 and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertEqual(len(self.names("COMTRADE")), before + 2)
+        log = self.get("LOG/events.log").decode()
+        self.assertIn("PTOC1 operated", log)
+        self.assertIn("breaker open", log)
+
+    def test_upload_and_delete(self):
+        payload = os.urandom(2000)
+        self.call("setFile", association=self.aid, file="upload.bin", data=base64.b64encode(payload).decode())
+        self.assertEqual(self.get("upload.bin"), payload)
+        self.call("deleteFile", association=self.aid, file="upload.bin")
+        self.assertNotIn("upload.bin", [e["name"] for e in self.call("getFileDirectory", association=self.aid)["entries"]])
 
 
 if __name__ == "__main__":
