@@ -4,6 +4,8 @@ All notable changes to `iec61850d` are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-21
+
 ### Added
 
 - Protocol 1.1.0: `associate` takes an optional `network` on Android, an Android network handle, and connects over that network, so an IED on a USB Ethernet adapter's subnet is reached while Wi-Fi is the default network. `protocol.hello` lists the `network` feature where it is supported.
@@ -20,5 +22,6 @@ All notable changes to `iec61850d` are documented here. The format follows [Keep
 - An IED simulator (`tools/ied-sim`), integration tests, and CI on the homelab runner.
 - Build versions derived from git (`0.0.1-dev.N+g<sha>` between releases), and a release workflow.
 
-[Unreleased]: https://github.com/Summitronics/iec61850-bridge/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Summitronics/iec61850-bridge/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/Summitronics/iec61850-bridge/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Summitronics/iec61850-bridge/releases/tag/v0.1.0
