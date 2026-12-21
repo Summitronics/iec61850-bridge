@@ -53,7 +53,7 @@ See the [protocol specification](protocol/README.md) for the handshake, methods,
 (sleep 10) | sudo build/host/iec61850d --capture-goose eth0 > goose.pcap   # exit status 3 without root
 ```
 
-`iec61850-goose-pub IFACE` (Linux hosts only) publishes a fixed sequence of eight GOOSE messages with libIEC61850 for the capture tests.
+`iec61850-goose-pub IFACE` (Linux hosts only) publishes a fixed sequence of eight GOOSE messages with libIEC61850 for the capture tests. [`tools/goose-pub/goose-pub.pcap`](tools/goose-pub/goose-pub.pcap) is that sequence captured on `lo`, and [`goose-pub.scd`](tools/goose-pub/goose-pub.scd) describes the publisher; clients use them as sample data.
 
 ### Demo IED
 
