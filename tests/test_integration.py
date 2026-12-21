@@ -136,11 +136,17 @@ class ProtocolTests(unittest.TestCase):
             self.assertRegex(r["version"], SEMVER)
             self.assertIn("libiec61850", r["libraries"])
             self.assertIn("tls", r["features"])
-            # Android network handles exist on Android only.
-            self.assertNotIn("network", r["features"])
-            with self.assertRaises(RpcError) as cm:
-                c.call("associate", {"host": "127.0.0.1", "network": 4294967309})
-            self.assertEqual(cm.exception.code, -32602)
+            # Android network handles exist on Android only; an unknown one fails the connect there.
+            if ADB_SERIAL:
+                self.assertIn("network", r["features"])
+                with self.assertRaises(RpcError) as cm:
+                    c.call("associate", {"host": SIM, "port": PORT_BASIC_IO, "connectTimeout": 2000, "network": 4294967309})
+                self.assertNotEqual(cm.exception.code, -32602)
+            else:
+                self.assertNotIn("network", r["features"])
+                with self.assertRaises(RpcError) as cm:
+                    c.call("associate", {"host": "127.0.0.1", "network": 4294967309})
+                self.assertEqual(cm.exception.code, -32602)
             with self.assertRaises(RpcError) as cm:
                 c.call("associate", {"host": "127.0.0.1", "network": "wlan0"})
             self.assertEqual(cm.exception.code, -32602)
