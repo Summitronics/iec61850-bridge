@@ -71,6 +71,10 @@ void format_iso_ms(uint64_t ms, char out[40]);
 bool parse_iso_ms(const char* text, uint64_t* ms);
 bool constant_time_equals(const char* a, const char* b);
 
+/* network.c: Android network handles (Network.getNetworkHandle()) for an association's TCP socket */
+bool network_supported(void);
+void network_use(uint64_t handle);
+
 void rpc_set_error(rpc_error* e, int code, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
 void rpc_set_ied_error(rpc_error* e, IedClientError err, const char* what);
 cJSON* rpc_error_to_json(rpc_error* e);

@@ -1,4 +1,4 @@
-# iec61850d protocol 1.0.0
+# iec61850d protocol 1.1.0
 
 This document describes how a client talks to `iec61850d`. The machine-readable definition of every method, parameter, result and notification is [`iec61850d.openrpc.json`](iec61850d.openrpc.json) (OpenRPC 1.3, JSON Schema). Clients generate their models from it, and `tests/test_protocol_doc.py` keeps it in step with the daemon.
 
@@ -44,7 +44,7 @@ The first request on a connection must be `protocol.hello`:
 {"jsonrpc": "2.0", "id": 1, "result": {
   "protocolVersion": "1.0.0", "daemon": "iec61850d", "version": "0.1.0",
   "libraries": {"libiec61850": "1.6.3", "mbedtls": "3.6.8"},
-  "features": ["model", "data", "dataSets", "reporting", "control", "settingGroups", "files", "tls"]}}
+  "features": ["model", "data", "dataSets", "reporting", "control", "settingGroups", "files", "tls", "network"]}}
 ```
 
 A wrong token gives `-32001`, and a different major version gives `-32003`. Any other first request also gives `-32001`. In each of these cases the daemon closes the connection after sending the error.
@@ -58,6 +58,8 @@ A wrong token gives `-32001`, and a different major version gives `-32003`. Any 
 - Responses to requests on different associations can arrive in any order, so match them by `id`.
 - An association belongs to the connection that created it. Other connections cannot see or use it, and closing the connection releases it.
 - An id becomes invalid after `release`, after `abort`, or after a `connectionLost` notification. Using it afterwards gives `-32002`.
+
+On Android, `associate` takes an optional `network`, a handle from `Network.getNetworkHandle()`, and connects over that network rather than the default one; for example over a USB Ethernet adapter on the IED subnet while Wi-Fi carries the internet. The daemon lists the `network` feature in `protocol.hello` where it supports this, and elsewhere refuses the parameter with `-32602`. Added in protocol 1.1.0.
 
 `listAssociations` returns the connection's associations and their states. `daemon.shutdown` stops the daemon.
 

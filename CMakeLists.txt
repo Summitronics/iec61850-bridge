@@ -17,7 +17,7 @@ endif()
 
 option(IEC61850D_ANDROID_LIBNAME "Name the executable libiec61850d.so so an APK can carry it in jniLibs" OFF)
 # SemVer of the protocol (protocol/README.md); changes in the commit that changes the protocol.
-set(IEC61850D_PROTOCOL_VERSION "1.0.0")
+set(IEC61850D_PROTOCOL_VERSION "1.1.0")
 
 include(cmake/Version.cmake)
 include(cmake/Libiec61850.cmake)
@@ -29,6 +29,7 @@ add_executable(iec61850d
   src/services.c
   src/values.c
   src/util.c
+  src/network.c
   third_party/cjson/cJSON.c)
 
 target_include_directories(iec61850d PRIVATE src third_party/cjson ${LIBIEC61850_INCLUDE_DIRS})
@@ -42,6 +43,9 @@ target_compile_options(iec61850d PRIVATE -Wall -Wextra -Wno-unused-parameter)
 target_link_libraries(iec61850d PRIVATE iec61850)
 
 if(ANDROID)
+  # network.c binds the sockets libIEC61850 opens to an association's network.
+  target_link_options(iec61850d PRIVATE "-Wl,--wrap=socket")
+  target_link_libraries(iec61850d PRIVATE android)
   # libIEC61850 links -lpthread -lrt on every Unix; bionic has both in libc and the NDK
   # ships neither, so satisfy the linker with empty archives.
   set(_stubs "${CMAKE_BINARY_DIR}/android-stubs")

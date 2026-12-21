@@ -6,6 +6,7 @@ All notable changes to `iec61850d` are documented here. The format follows [Keep
 
 ### Added
 
+- Protocol 1.1.0: `associate` takes an optional `network` on Android, an Android network handle, and connects over that network, so an IED on a USB Ethernet adapter's subnet is reached while Wi-Fi is the default network. `protocol.hello` lists the `network` feature where it is supported.
 - `iec61850-demo-ied`, a simulated 11 kV feeder bay IED built from the sample substation in `demo/substation.scd`: circuit breaker and disconnector controls with interlocking published by `CILO` nodes, live measurements, an overcurrent protection that trips the breaker with a high-set stage in two setting groups, reports, and with `--files` a file service holding COMTRADE fault records and an event log. It is built for Linux and Android like `iec61850d`.
 
 ## [0.1.0] - 2026-12-20

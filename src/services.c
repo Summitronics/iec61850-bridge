@@ -314,6 +314,20 @@ static bool svc_associate(assoc* a, cJSON* params, cJSON** result, rpc_error* e)
         rpc_set_error(e, RPC_INVALID_PARAMS, "port or timeout out of range");
         return false;
     }
+    uint64_t network = 0;
+    cJSON* net = cJSON_GetObjectItemCaseSensitive(params, "network");
+    if (net) {
+        if (!cJSON_IsNumber(net) || net->valuedouble < 1 || net->valuedouble > 9007199254740991.0 ||
+            net->valuedouble != (double)(uint64_t)net->valuedouble) {
+            rpc_set_error(e, RPC_INVALID_PARAMS, "network must be a positive integer network handle");
+            return false;
+        }
+        if (!network_supported()) {
+            rpc_set_error(e, RPC_INVALID_PARAMS, "network handles exist on Android only");
+            return false;
+        }
+        network = (uint64_t)net->valuedouble;
+    }
     snprintf(a->host, sizeof(a->host), "%s", host);
     a->port = (int)port;
     a->tls = tls != NULL;
@@ -352,9 +366,12 @@ static bool svc_associate(assoc* a, cJSON* params, cJSON** result, rpc_error* e)
         IsoConnectionParameters_setAcseAuthenticationParameter(iso, a->auth);
     }
 
-    log_msg(LOG_INFO, "association %s: connecting to %s:%d%s", a->id, a->host, a->port, a->tls ? " (TLS)" : "");
+    log_msg(LOG_INFO, "association %s: connecting to %s:%d%s%s", a->id, a->host, a->port, a->tls ? " (TLS)" : "",
+            network ? " on the given network" : "");
     IedClientError err;
+    network_use(network);
     IedConnection_connect(a->connection, &err, a->host, a->port);
+    network_use(0);
     if (err != IED_ERROR_OK) {
         rpc_set_ied_error(e, err, "associate failed");
         return false;

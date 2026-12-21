@@ -18,7 +18,7 @@ This repo will be made public before the app's first external release. It must o
 | `src/` | The daemon (C11), and the demo IED in `src/demo/` |
 | `demo/` | The demo IED's sample substation: [`substation.scd`](demo/substation.scd) and the model generated from it |
 | `docs/` | [Architecture](docs/architecture.md) (process, threads, source files, adding a method) and [building](docs/building.md) in depth |
-| `protocol/` | Protocol 1.0.0: [specification](protocol/README.md) and [OpenRPC / JSON Schema document](protocol/iec61850d.openrpc.json) |
+| `protocol/` | Protocol 1.1.0: [specification](protocol/README.md) and [OpenRPC / JSON Schema document](protocol/iec61850d.openrpc.json) |
 | `cmake/` | Builds libIEC61850 from a prepared copy of the submodule with the pinned Mbed TLS; derives the build version from git |
 | `VERSION`, `CHANGELOG.md` | Last released version and the change log ([versioning](#versioning-and-releases)) |
 | `tests/` | Integration tests (Python standard library only) and a protocol-document consistency check |

@@ -14,7 +14,7 @@ import tempfile
 import threading
 import queue
 
-PROTOCOL_VERSION = "1.0.0"
+PROTOCOL_VERSION = "1.1.0"
 ADB_SERIAL = os.environ.get("IEC61850D_ADB_SERIAL")
 ADB = os.environ.get("ADB", "adb")
 DEVICE_TMP = "/data/local/tmp"

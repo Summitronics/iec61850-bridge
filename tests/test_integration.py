@@ -119,7 +119,7 @@ class DaemonTestCase(unittest.TestCase):
 class ProtocolTests(unittest.TestCase):
     def test_version_flag(self):
         out = subprocess.run(daemon_cmd("--version"), capture_output=True, text=True, check=True).stdout
-        self.assertIn("protocol 1.0.0", out)
+        self.assertIn("protocol 1.1.0", out)
         self.assertRegex(out.split()[1], SEMVER)
         self.assertIn("libiec61850 1.6.3", out)
 
@@ -132,10 +132,18 @@ class ProtocolTests(unittest.TestCase):
         try:
             c = d.connect(hello=False)
             r = c.hello(d.token)
-            self.assertEqual(r["protocolVersion"], "1.0.0")
+            self.assertEqual(r["protocolVersion"], "1.1.0")
             self.assertRegex(r["version"], SEMVER)
             self.assertIn("libiec61850", r["libraries"])
             self.assertIn("tls", r["features"])
+            # Android network handles exist on Android only.
+            self.assertNotIn("network", r["features"])
+            with self.assertRaises(RpcError) as cm:
+                c.call("associate", {"host": "127.0.0.1", "network": 4294967309})
+            self.assertEqual(cm.exception.code, -32602)
+            with self.assertRaises(RpcError) as cm:
+                c.call("associate", {"host": "127.0.0.1", "network": "wlan0"})
+            self.assertEqual(cm.exception.code, -32602)
             with self.assertRaises(RpcError) as cm:
                 c.hello(d.token)
             self.assertEqual(cm.exception.code, -32600)

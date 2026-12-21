@@ -2,7 +2,7 @@
   "openrpc": "1.3.2",
   "info": {
     "title": "iec61850d",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "IEC 61850 ACSI client services as JSON-RPC 2.0 over a framed Unix socket. Transport, handshake and error model: protocol/README.md. Daemon-to-client notifications are listed under x-notifications.",
     "license": { "name": "GPL-3.0-or-later" }
   },
@@ -59,7 +59,12 @@
         { "name": "requestTimeout", "schema": { "type": "integer", "minimum": 1 }, "description": "Milliseconds per MMS request, default 5000." },
         { "name": "password", "schema": { "type": "string" }, "description": "ACSE password authentication." },
         { "name": "tls", "schema": { "$ref": "#/components/schemas/TlsOptions" } },
-        { "name": "isoParameters", "schema": { "$ref": "#/components/schemas/IsoParameters" } }
+        { "name": "isoParameters", "schema": { "$ref": "#/components/schemas/IsoParameters" } },
+        {
+          "name": "network",
+          "schema": { "type": "integer", "minimum": 1 },
+          "description": "Android only (feature \"network\"), since protocol 1.1.0: a network handle from Network.getNetworkHandle(). The association's TCP connection goes over that network instead of the default one, e.g. over an Ethernet adapter while Wi-Fi has internet. Without it, the system chooses."
+        }
       ],
       "result": {
         "name": "association",

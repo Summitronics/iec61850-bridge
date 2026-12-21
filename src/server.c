@@ -243,8 +243,9 @@ static cJSON* hello(client* c, cJSON* params, rpc_error* e)
     cJSON* libs = cJSON_AddObjectToObject(r, "libraries");
     cJSON_AddStringToObject(libs, "libiec61850", IEC61850D_LIBIEC61850_VERSION);
     cJSON_AddStringToObject(libs, "mbedtls", IEC61850D_MBEDTLS_VERSION);
-    static const char* features[] = {"model", "data", "dataSets", "reporting", "control", "settingGroups", "files", "tls"};
-    cJSON_AddItemToObject(r, "features", cJSON_CreateStringArray(features, sizeof(features) / sizeof(features[0])));
+    static const char* features[] = {"model", "data", "dataSets", "reporting", "control", "settingGroups", "files", "tls", "network"};
+    int count = sizeof(features) / sizeof(features[0]);
+    cJSON_AddItemToObject(r, "features", cJSON_CreateStringArray(features, network_supported() ? count : count - 1));
     return r;
 }
 
