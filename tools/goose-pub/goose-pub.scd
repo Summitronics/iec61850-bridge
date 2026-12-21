@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- The publisher of goose_pub.c as an SCD; goose-pub.pcap is what it sends, captured with iec61850d --capture-goose lo. -->
+<!-- The publisher of goose_pub.c as an SCD; goose-pub.pcap is what it sends, captured on lo by the capture mode of iec61850d. -->
 <SCL xmlns="http://www.iec.ch/61850/2003/SCL" version="2007" revision="B" release="4">
   <Header id="GooseTest" version="1" revision="0"/>
   <Communication>
