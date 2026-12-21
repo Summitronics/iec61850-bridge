@@ -45,6 +45,16 @@ echo "$TOKEN" | build/host/iec61850d --socket /tmp/iec61850d.sock   # prints REA
 
 See the [protocol specification](protocol/README.md) for the handshake, methods, notifications and error codes.
 
+### GOOSE capture
+
+`iec61850d --capture-goose IFACE` writes every GOOSE frame seen on `IFACE` (Ethertype 0x88B8, with or without an 802.1Q tag, which is put back if the kernel took it off) to stdout as a pcap stream with nanosecond timestamps, until stdin closes. It joins all multicast on the interface and needs `CAP_NET_RAW`, so on Android it only runs through `su` on a rooted device. Decoding is the client's job; any pcap reader can read the stream:
+
+```sh
+(sleep 10) | sudo build/host/iec61850d --capture-goose eth0 > goose.pcap   # exit status 3 without root
+```
+
+`iec61850-goose-pub IFACE` (Linux hosts only) publishes a fixed sequence of eight GOOSE messages with libIEC61850 for the capture tests.
+
 ### Demo IED
 
 `iec61850-demo-ied` is a simulated IED for demos, first runs and app review, where no real IED is reachable. It serves the 11 kV feeder bay in [`demo/substation.scd`](demo/substation.scd) on `127.0.0.1:10102` until stdin closes:
@@ -77,6 +87,8 @@ python3 -m unittest discover -s tests -v
 IEC61850D_BIN=build/host-debug/iec61850d IEC61850_DEMO_IED_BIN=build/host-debug/iec61850-demo-ied \
   python3 -m unittest discover -s tests -v
 ```
+
+The GOOSE capture tests run only as root, on the loopback interface; otherwise they are skipped.
 
 To test an Android build, push it to a device or emulator and set `IEC61850D_ADB_SERIAL`; see the header of [`tests/test_integration.py`](tests/test_integration.py).
 

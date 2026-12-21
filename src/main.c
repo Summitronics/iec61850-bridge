@@ -26,12 +26,16 @@ static void usage(FILE* out)
 {
     fprintf(out,
             "Usage: iec61850d --socket PATH [--tmp-dir DIR] [--verbose|--quiet]\n"
+            "       iec61850d --capture-goose IFACE\n"
             "       iec61850d --version\n"
             "\n"
             "Serves IEC 61850 ACSI services as JSON-RPC 2.0 on a Unix socket (PATH, or @name for the\n"
             "abstract namespace). The first line on stdin is the one-time token clients must present\n"
             "in protocol.hello. Keep stdin open: the daemon exits when it closes. 'READY' is printed\n"
-            "on stdout once the socket accepts connections.\n");
+            "on stdout once the socket accepts connections.\n"
+            "\n"
+            "--capture-goose writes every GOOSE frame seen on IFACE to stdout as a pcap stream with\n"
+            "nanosecond timestamps until stdin closes. It needs CAP_NET_RAW (root).\n");
 }
 
 static void on_signal(int sig)
@@ -64,12 +68,15 @@ static bool read_token(char* out, size_t size)
 int main(int argc, char** argv)
 {
     const char* socket_path = NULL;
+    const char* goose_iface = NULL;
     const char* tmp = getenv("TMPDIR");
     if (tmp && *tmp)
         snprintf(g_tmp_dir, sizeof(g_tmp_dir), "%s", tmp);
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--socket") && i + 1 < argc)
             socket_path = argv[++i];
+        else if (!strcmp(argv[i], "--capture-goose") && i + 1 < argc)
+            goose_iface = argv[++i];
         else if (!strcmp(argv[i], "--tmp-dir") && i + 1 < argc)
             snprintf(g_tmp_dir, sizeof(g_tmp_dir), "%s", argv[++i]);
         else if (!strcmp(argv[i], "--verbose"))
@@ -90,7 +97,9 @@ int main(int argc, char** argv)
             return 2;
         }
     }
-    if (!socket_path) {
+    if (goose_iface && !socket_path)
+        return goose_capture_run(goose_iface);
+    if (!socket_path || goose_iface) {
         usage(stderr);
         return 2;
     }

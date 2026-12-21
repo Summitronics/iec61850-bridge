@@ -30,6 +30,7 @@ add_executable(iec61850d
   src/values.c
   src/util.c
   src/network.c
+  src/goose_capture.c
   third_party/cjson/cJSON.c)
 
 target_include_directories(iec61850d PRIVATE src third_party/cjson ${LIBIEC61850_INCLUDE_DIRS})
@@ -87,6 +88,14 @@ if(ANDROID)
 endif()
 if(IEC61850D_ANDROID_LIBNAME)
   set_target_properties(iec61850-demo-ied PROPERTIES OUTPUT_NAME "libiec61850-demo-ied.so")
+endif()
+
+# A GOOSE publisher for the capture tests; Linux hosts only.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
+  add_executable(iec61850-goose-pub tools/goose-pub/goose_pub.c)
+  target_include_directories(iec61850-goose-pub PRIVATE ${LIBIEC61850_INCLUDE_DIRS} "${LIBIEC61850_COPY}/src/r_session")
+  target_compile_options(iec61850-goose-pub PRIVATE -Wall -Wextra)
+  target_link_libraries(iec61850-goose-pub PRIVATE iec61850 m)
 endif()
 
 install(TARGETS iec61850d iec61850-demo-ied RUNTIME DESTINATION bin)
