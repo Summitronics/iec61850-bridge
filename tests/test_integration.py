@@ -115,6 +115,13 @@ class DaemonTestCase(unittest.TestCase):
     def associate(self, port, **extra):
         return self.call("associate", host=SIM, port=port, **extra)["association"]
 
+    def assert_no_associations(self):
+        """The worker answers before the main thread removes its association, so allow a moment."""
+        deadline = time.monotonic() + 5
+        while self.call("listAssociations")["associations"] and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(self.call("listAssociations")["associations"], [])
+
 
 class ProtocolTests(unittest.TestCase):
     def test_version_flag(self):
@@ -270,10 +277,7 @@ class AssociationTests(DaemonTestCase):
         self.assertEqual([x["association"] for x in listed], [aid])
         self.assertEqual(listed[0]["state"], "connected")
         self.call("release", association=aid)
-        deadline = time.monotonic() + 5
-        while self.call("listAssociations")["associations"] and time.monotonic() < deadline:
-            time.sleep(0.05)
-        self.assertEqual(self.call("listAssociations")["associations"], [])
+        self.assert_no_associations()
         with self.assertRaises(RpcError) as cm:
             self.call("getServerDirectory", association=aid)
         self.assertEqual(cm.exception.code, -32002)
@@ -286,7 +290,7 @@ class AssociationTests(DaemonTestCase):
         with self.assertRaises(RpcError) as cm:
             self.call("associate", host="127.0.0.1", port=1, connectTimeout=2000)
         self.assertIn(cm.exception.code, (100, 101, 102, 103))
-        self.assertEqual(self.call("listAssociations")["associations"], [])
+        self.assert_no_associations()
 
     def test_parallel_associations(self):
         ids = [self.associate(p) for p in (PORT_BASIC_IO, PORT_CONTROL, PORT_SG, PORT_FILES)]
@@ -309,10 +313,7 @@ class AssociationTests(DaemonTestCase):
         proxy.cut()
         n = self.client.wait_notification("connectionLost", timeout=15)
         self.assertEqual(n["association"], aid)
-        deadline = time.monotonic() + 5
-        while self.call("listAssociations")["associations"] and time.monotonic() < deadline:
-            time.sleep(0.05)
-        self.assertEqual(self.call("listAssociations")["associations"], [])
+        self.assert_no_associations()
 
     def test_password_authentication(self):
         with self.assertRaises(RpcError) as cm:
@@ -350,8 +351,7 @@ class AssociationTests(DaemonTestCase):
         other = self.daemon.connect()
         other.call("associate", {"host": SIM, "port": PORT_BASIC_IO})
         other.close()
-        time.sleep(0.5)
-        self.assertEqual(self.call("listAssociations")["associations"], [])
+        self.assert_no_associations()
 
 
 class ModelAndDataTests(DaemonTestCase):
