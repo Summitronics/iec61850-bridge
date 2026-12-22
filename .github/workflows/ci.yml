@@ -5,10 +5,18 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Where to run
+        type: choice
+        options: [auto, homelab, github]
+        default: auto
   workflow_call: # release.yml runs the whole pipeline on the tagged commit
     secrets:
       THIRDPARTY_DEPLOY_KEY:
         required: true
+      RUNNER_STATUS_TOKEN:
+        required: false
 
 permissions:
   contents: read
@@ -18,9 +26,50 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  # The homelab runner when it is online, otherwise a GitHub-hosted runner (2 cores, 7 GB, billed minutes).
+  # Reading the org's runners needs RUNNER_STATUS_TOKEN: a fine-grained token with read-only
+  # "Self-hosted runners" organization permission. Without it, the homelab runner is used unchecked.
+  pick-runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      runs-on: ${{ steps.pick.outputs.runs-on }}
+      hosted: ${{ steps.pick.outputs.hosted }}
+      timeout: ${{ steps.pick.outputs.timeout }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          CHOICE: ${{ inputs.runner || 'auto' }}
+        run: |
+          choice="$CHOICE"
+          if [ "$choice" = auto ]; then
+            if [ -z "$GH_TOKEN" ]; then
+              echo "::notice::RUNNER_STATUS_TOKEN is not set, so the homelab runner is used without checking that it is online."
+              choice=homelab
+            elif status=$(gh api orgs/Summitronics/actions/runners --jq '[.runners[] | select(.name == "gh-runner-1") | .status][0] // "missing"'); then
+              echo "gh-runner-1: $status"
+              if [ "$status" = online ]; then choice=homelab; else choice=github; fi
+            else
+              echo "::warning::Could not read the org's runners (RUNNER_STATUS_TOKEN expired or lacks permission); using a GitHub-hosted runner."
+              choice=github
+            fi
+          fi
+          if [ "$choice" = homelab ]; then
+            echo 'runs-on=["self-hosted","homelab","android"]' >> "$GITHUB_OUTPUT"
+            echo "hosted=false" >> "$GITHUB_OUTPUT"
+            echo "timeout=60" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Running on a GitHub-hosted runner."
+            echo 'runs-on="ubuntu-24.04"' >> "$GITHUB_OUTPUT"
+            echo "hosted=true" >> "$GITHUB_OUTPUT"
+            echo "timeout=120" >> "$GITHUB_OUTPUT"
+          fi
+
   build-test:
-    runs-on: [self-hosted, homelab, android]
-    timeout-minutes: 60
+    needs: pick-runner
+    runs-on: ${{ fromJSON(needs.pick-runner.outputs.runs-on) }}
+    timeout-minutes: ${{ fromJSON(needs.pick-runner.outputs.timeout) }}
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
@@ -35,6 +84,37 @@ jobs:
       - uses: ./.github/actions/submodules
         with:
           thirdparty-deploy-key: ${{ secrets.THIRDPARTY_DEPLOY_KEY }}
+
+      # The homelab runner has these preinstalled (home-lab/ansible/playbooks/gh-runner.yml); keep them in step.
+      # The NDK is the one iec61850-android pins.
+      - name: Set up a GitHub-hosted runner
+        if: needs.pick-runner.outputs.hosted == 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ccache ninja-build > /dev/null
+          sdk="$ANDROID_HOME"
+          sm="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sm" --licenses > /dev/null
+          "$sm" --install "ndk;30.0.16248370" platform-tools emulator "system-images;android-36;google_apis;x86_64" > /dev/null
+          {
+            echo "ANDROID_NDK_HOME=$sdk/ndk/30.0.16248370"
+            echo "ANDROID_AVD_HOME=$HOME/.android/avd"
+            echo "CCACHE_DIR=$HOME/.ccache"
+          } >> "$GITHUB_ENV"
+          { echo "$sdk/emulator"; echo "$sdk/platform-tools"; } >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.android/avd"
+          echo no | ANDROID_AVD_HOME="$HOME/.android/avd" "$sdk/cmdline-tools/latest/bin/avdmanager" create avd \
+            --name pixel_tablet_api36 --device pixel_tablet --package "system-images;android-36;google_apis;x86_64" > /dev/null
+          # The emulator needs KVM; without it the emulator tests are skipped.
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules > /dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm || true
+          if [ -w /dev/kvm ]; then echo "KVM=true" >> "$GITHUB_ENV"; else echo "::warning::No KVM on this runner: emulator tests are skipped."; fi
+
+      - uses: actions/cache@v4
+        if: needs.pick-runner.outputs.hosted == 'true'
+        with:
+          path: ~/.ccache
+          key: ccache-${{ hashFiles('.gitmodules', 'CMakeLists.txt', 'CMakePresets.json') }}-${{ github.sha }}
+          restore-keys: ccache-${{ hashFiles('.gitmodules', 'CMakeLists.txt', 'CMakePresets.json') }}-
 
       - name: Protocol document
         run: python3 -m unittest discover -s tests -p 'test_protocol_doc.py' -v
@@ -89,6 +169,7 @@ jobs:
         run: python3 -m unittest discover -s tests -v
 
       - name: Integration tests (Android x86_64 emulator)
+        if: needs.pick-runner.outputs.hosted != 'true' || env.KVM == 'true'
         timeout-minutes: 20
         run: |
           emulator -avd pixel_tablet_api36 -port "${EMULATOR_SERIAL#emulator-}" -read-only -no-window -no-audio \

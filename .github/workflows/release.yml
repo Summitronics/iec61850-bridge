@@ -16,8 +16,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # validate and publish need only git and gh, so they run GitHub-hosted and never wait for the homelab
+  # runner; ci.yml picks its own runner.
   validate:
-    runs-on: [self-hosted, homelab, android]
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       version: ${{ steps.check.outputs.version }}
@@ -52,10 +54,11 @@ jobs:
     uses: ./.github/workflows/ci.yml
     secrets:
       THIRDPARTY_DEPLOY_KEY: ${{ secrets.THIRDPARTY_DEPLOY_KEY }}
+      RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
 
   publish:
     needs: [validate, ci]
-    runs-on: [self-hosted, homelab, android]
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write

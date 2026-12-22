@@ -92,7 +92,7 @@ The GOOSE capture tests run only as root, on the loopback interface; otherwise t
 
 To test an Android build, push it to a device or emulator and set `IEC61850D_ADB_SERIAL`; see the header of [`tests/test_integration.py`](tests/test_integration.py).
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on the self-hosted `homelab` runner.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on the self-hosted `homelab` runner when it is online, and otherwise on a GitHub-hosted runner, which installs the NDK and emulator itself and skips the emulator tests without KVM. Its first job checks the runner with the repository secret `RUNNER_STATUS_TOKEN`; run it by hand with **Run workflow** to choose `homelab` or `github`.
 
 ## Versioning and releases
 
